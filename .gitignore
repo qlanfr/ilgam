@@ -1,0 +1,7 @@
+# 빌드 산출물
+target/
+src-tauri/target/
+src-tauri/gen/
+# PC마다 다른 빌드 폴더 설정 (윈도우 PC에서 OneDrive 동기화를 피하려고 둔 파일)
+src-tauri/.cargo/config.toml
+.claude/

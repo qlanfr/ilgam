@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>일감 · AI 일정 관리</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="side">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>일감</div>
+      <nav id="nav" aria-label="화면"></nav>
+      <div class="side-head">
+        <span>프로젝트</span>
+        <button id="add-project" class="icon-btn" type="button" aria-label="새 프로젝트 만들기">+</button>
+      </div>
+      <div id="projects" class="side-list"></div>
+      <button id="widget-toggle" class="btn side-foot" type="button">바탕화면 위젯 켜기</button>
+    </aside>
+    <main id="main" tabindex="-1"></main>
+  </div>
+
+  <dialog id="task-dialog" aria-labelledby="task-dialog-title"></dialog>
+  <dialog id="project-dialog" aria-labelledby="project-dialog-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="drop-veil" hidden><div>여기에 놓으면 AI 정리에 추가됩니다</div></div>
+
+  <script src="mock.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

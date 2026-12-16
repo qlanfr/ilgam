@@ -1,0 +1,40 @@
+[package]
+name = "ilgam"
+version = "0.1.0"
+description = "AI 일정 관리 (카톡/녹취록/파일 → 요약 + 일감)"
+edition = "2021"
+
+[lib]
+name = "ilgam_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", features = ["json", "multipart"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+base64 = "0.22"
+walkdir = "2"
+chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+encoding_rs = "0.8"
+# Windows는 자격 증명 관리자, macOS는 키체인에 API 키를 저장한다.
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+
+[features]
+# cargo build 만으로도 UI 자산이 exe에 내장되도록 프로덕션 모드를 기본으로 켠다.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

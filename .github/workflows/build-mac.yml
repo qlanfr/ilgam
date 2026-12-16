@@ -1,0 +1,35 @@
+# 맥이 없어도 GitHub의 맥 빌드 서버에서 .dmg를 만든다.
+# 사용법: GitHub 저장소 → Actions → "맥 앱 빌드" → Run workflow → 끝나면 Artifacts에서 내려받기
+name: 맥 앱 빌드
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: 단위 테스트
+        working-directory: src-tauri
+        run: cargo test --lib
+      - name: 앱 빌드
+        run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ilgam-mac
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

@@ -1,0 +1,515 @@
+mod ai;
+mod db;
+mod ingest;
+mod job;
+
+use ai::AiConfig;
+use db::TaskInput;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    pub http: reqwest::Client,
+    pub job: Mutex<Option<(String, Arc<AtomicBool>)>>,
+}
+
+const DB_ERROR: &str = "데이터를 저장하거나 불러오는 중 오류가 발생했습니다.";
+
+fn conn<'a>(state: &'a State<'_, AppState>) -> MutexGuard<'a, Connection> {
+    state.db.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 내부 오류 내용은 콘솔에만 남기고 사용자에게는 일반 메시지를 준다.
+fn db_err(e: rusqlite::Error) -> String {
+    eprintln!("db error: {e}");
+    DB_ERROR.to_string()
+}
+
+/// 일감이 바뀌면 조금 뒤 모든 창(본 창·위젯)에 알려 다시 불러오게 한다.
+fn changed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let _ = app.emit("tasks-changed", ());
+    });
+}
+
+// ---------- 프로젝트 ----------
+
+#[tauri::command]
+fn list_projects(state: State<'_, AppState>) -> Result<Vec<db::Project>, String> {
+    db::list_projects(&conn(&state)).map_err(db_err)
+}
+
+#[tauri::command]
+fn save_project(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, name: String) -> Result<i64, String> {
+    changed(&app);
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("프로젝트 이름을 입력해 주세요.".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("프로젝트 이름은 40자 이내로 입력해 주세요.".into());
+    }
+    let c = conn(&state);
+    if db::project_name_taken(&c, &name, id) {
+        return Err("같은 이름의 프로젝트가 이미 있습니다.".into());
+    }
+    db::save_project(&c, id, &name).map_err(db_err)
+}
+
+#[tauri::command]
+fn delete_project(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    changed(&app);
+    db::delete_project(&conn(&state), id).map(|_| ()).map_err(db_err)
+}
+
+fn check_project(c: &Connection, id: Option<i64>) -> Result<(), String> {
+    match id {
+        Some(id) if !db::project_exists(c, id) => Err("프로젝트를 찾을 수 없습니다.".into()),
+        _ => Ok(()),
+    }
+}
+
+// ---------- 일감 ----------
+
+#[tauri::command]
+fn list_tasks(state: State<'_, AppState>) -> Result<Vec<db::Task>, String> {
+    db::list_tasks(&conn(&state)).map_err(db_err)
+}
+
+#[tauri::command]
+fn save_task(app: AppHandle, state: State<'_, AppState>, mut task: TaskInput) -> Result<db::Task, String> {
+    changed(&app);
+    task.validate()?;
+    let c = conn(&state);
+    check_project(&c, task.project_id)?;
+    let id = db::save_task(&c, &task, None).map_err(db_err)?;
+    db::get_task(&c, id)
+        .map_err(db_err)?
+        .ok_or_else(|| "일감을 찾을 수 없습니다.".to_string())
+}
+
+#[tauri::command]
+fn set_task_status(app: AppHandle, state: State<'_, AppState>, id: i64, status: String) -> Result<(), String> {
+    changed(&app);
+    if !db::STATUSES.contains(&status.as_str()) {
+        return Err("상태 값이 올바르지 않습니다.".into());
+    }
+    db::set_status(&conn(&state), id, &status).map(|_| ()).map_err(db_err)
+}
+
+#[tauri::command]
+fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    changed(&app);
+    db::delete_task(&conn(&state), id).map(|_| ()).map_err(db_err)
+}
+
+// ---------- 정리 기록 ----------
+
+#[tauri::command]
+fn list_docs(state: State<'_, AppState>) -> Result<Vec<db::Doc>, String> {
+    db::list_docs(&conn(&state)).map_err(db_err)
+}
+
+#[tauri::command]
+fn delete_doc(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    db::delete_doc(&conn(&state), id).map(|_| ()).map_err(db_err)
+}
+
+/// 사용자가 검토해 고른 제안만 일감으로 등록한다. 전부 성공하거나 전부 취소된다.
+#[tauri::command]
+fn accept_tasks(app: AppHandle, state: State<'_, AppState>, doc: i64, mut tasks: Vec<TaskInput>) -> Result<usize, String> {
+    changed(&app);
+    if tasks.len() > 2000 {
+        return Err("한 번에 등록할 수 있는 일감 수를 넘었습니다.".into());
+    }
+    for t in tasks.iter_mut() {
+        t.id = None;
+        t.validate()?;
+    }
+    let mut c = conn(&state);
+    let project_id = db::get_doc(&c, doc)
+        .map_err(db_err)?
+        .ok_or_else(|| "정리 기록을 찾을 수 없습니다.".to_string())?
+        .project_id;
+    let tx = c.transaction().map_err(db_err)?;
+    for t in tasks.iter_mut() {
+        t.project_id = project_id;
+        db::save_task(&tx, t, Some(doc)).map_err(db_err)?;
+    }
+    db::mark_accepted(&tx, doc).map_err(db_err)?;
+    tx.commit().map_err(db_err)?;
+    Ok(tasks.len())
+}
+
+// ---------- 설정 · API 키 ----------
+
+const KEY_SERVICE: &str = "ilgam";
+
+fn key_get(provider: &str) -> Option<String> {
+    keyring::Entry::new(KEY_SERVICE, &format!("{provider}_api_key"))
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|k| !k.is_empty())
+}
+
+fn key_set(provider: &str, value: &str) -> Result<(), String> {
+    let fail = |_| "API 키를 이 컴퓨터의 보안 저장소에 저장하지 못했습니다.".to_string();
+    let entry = keyring::Entry::new(KEY_SERVICE, &format!("{provider}_api_key")).map_err(fail)?;
+    if value.is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(fail(e)),
+        }
+    } else {
+        entry.set_password(value).map_err(fail)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Settings {
+    pub provider: String,
+    pub transcriber: String,
+    pub claude_model: String,
+    pub openai_model: String,
+    pub openai_transcribe_model: String,
+    pub gemini_model: String,
+    #[serde(default)]
+    pub has_claude_key: bool,
+    #[serde(default)]
+    pub has_openai_key: bool,
+    #[serde(default)]
+    pub has_gemini_key: bool,
+}
+
+fn load_settings(c: &Connection) -> Settings {
+    let get = |k: &str, d: &str| db::get_setting(c, k).filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string());
+    Settings {
+        provider: get("provider", "claude"),
+        transcriber: get("transcriber", "openai"),
+        claude_model: get("claude_model", "claude-opus-5-5"),
+        openai_model: get("openai_model", "gpt-6.3-astra"),
+        openai_transcribe_model: get("openai_transcribe_model", "gpt-transcribe"),
+        gemini_model: get("gemini_model", "gemini-3.8-flash"),
+        has_claude_key: key_get("claude").is_some(),
+        has_openai_key: key_get("openai").is_some(),
+        has_gemini_key: key_get("gemini").is_some(),
+    }
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    Ok(load_settings(&conn(&state)))
+}
+
+/// 키 값: 생략(null)이면 그대로 두고, 빈 문자열이면 지우고, 값이 있으면 바꾼다.
+#[derive(Deserialize, Default)]
+pub struct KeyInput {
+    #[serde(default)]
+    pub claude: Option<String>,
+    #[serde(default)]
+    pub openai: Option<String>,
+    #[serde(default)]
+    pub gemini: Option<String>,
+}
+
+#[tauri::command]
+fn save_settings(state: State<'_, AppState>, settings: Settings, keys: KeyInput) -> Result<Settings, String> {
+    if !ai::PROVIDERS.contains(&settings.provider.as_str()) {
+        return Err("기본 AI 값이 올바르지 않습니다.".into());
+    }
+    if !["openai", "gemini"].contains(&settings.transcriber.as_str()) {
+        return Err("음성 받아쓰기는 OpenAI 또는 Gemini만 고를 수 있습니다.".into());
+    }
+    let models = [
+        ("claude_model", &settings.claude_model),
+        ("openai_model", &settings.openai_model),
+        ("openai_transcribe_model", &settings.openai_transcribe_model),
+        ("gemini_model", &settings.gemini_model),
+    ];
+    for (_, m) in models {
+        if !ai::valid_model(m.trim()) {
+            return Err("모델 이름에는 영문, 숫자, '.', '-', '_'만 쓸 수 있습니다.".into());
+        }
+    }
+    for (provider, value) in [("claude", &keys.claude), ("openai", &keys.openai), ("gemini", &keys.gemini)] {
+        if let Some(v) = value {
+            let v = v.trim();
+            if v.len() > 400 || v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err("API 키 형식이 올바르지 않습니다.".into());
+            }
+            key_set(provider, v)?;
+        }
+    }
+    let c = conn(&state);
+    db::set_setting(&c, "provider", &settings.provider).map_err(db_err)?;
+    db::set_setting(&c, "transcriber", &settings.transcriber).map_err(db_err)?;
+    for (k, m) in models {
+        db::set_setting(&c, k, m.trim()).map_err(db_err)?;
+    }
+    Ok(load_settings(&c))
+}
+
+fn provider_label(p: &str) -> &'static str {
+    match p {
+        "claude" => "Claude",
+        "openai" => "OpenAI",
+        _ => "Gemini",
+    }
+}
+
+/// 이번 분석에 쓸 AI와 받아쓰기 엔진을 정한다. 키가 없으면 여기서 바로 알려 준다.
+fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, String> {
+    let s = load_settings(c);
+    let provider = provider.unwrap_or(&s.provider).to_string();
+    if !ai::PROVIDERS.contains(&provider.as_str()) {
+        return Err("지원하지 않는 AI입니다.".into());
+    }
+    let key = key_get(&provider)
+        .ok_or_else(|| format!("{} API 키가 없습니다. 설정에서 키를 입력해 주세요.", provider_label(&provider)))?;
+    let model = match provider.as_str() {
+        "claude" => s.claude_model.clone(),
+        "openai" => s.openai_model.clone(),
+        _ => s.gemini_model.clone(),
+    };
+    let transcriber = |p: &str| {
+        key_get(p).map(|key| AiConfig {
+            provider: p.to_string(),
+            model: if p == "openai" { s.openai_transcribe_model.clone() } else { s.gemini_model.clone() },
+            key,
+        })
+    };
+    let other = if s.transcriber == "openai" { "gemini" } else { "openai" };
+    Ok(job::Resolved {
+        ai: AiConfig { provider, model, key },
+        transcriber: transcriber(&s.transcriber).or_else(|| transcriber(other)),
+    })
+}
+
+// ---------- 분석 작업 ----------
+
+#[derive(Serialize)]
+struct ScanResult {
+    total: usize,
+    text: usize,
+    image: usize,
+    pdf: usize,
+    audio: usize,
+    skipped: usize,
+    bytes: u64,
+}
+
+/// 끌어다 놓은 파일·폴더에 지원 형식이 몇 개 들어 있는지 센다.
+#[tauri::command]
+async fn scan_paths(paths: Vec<String>) -> Result<ScanResult, String> {
+    let (files, skipped) = tokio::task::spawn_blocking(move || ingest::scan(&paths))
+        .await
+        .map_err(|_| "파일 목록을 읽지 못했습니다.".to_string())?;
+    let count = |k: &[ingest::Kind]| files.iter().filter(|f| k.contains(&f.kind)).count();
+    Ok(ScanResult {
+        total: files.len(),
+        text: count(&[ingest::Kind::Text, ingest::Kind::Office]),
+        image: count(&[ingest::Kind::Image]),
+        pdf: count(&[ingest::Kind::Pdf]),
+        audio: count(&[ingest::Kind::Audio]),
+        skipped,
+        bytes: files.iter().map(|f| f.size).sum(),
+    })
+}
+
+#[tauri::command]
+async fn start_analysis(app: AppHandle, state: State<'_, AppState>, input: job::JobInput) -> Result<String, String> {
+    if input.text.trim().is_empty() && input.paths.is_empty() {
+        return Err("정리할 내용을 붙여넣거나 파일을 넣어 주세요.".into());
+    }
+    if !["auto", "kakao", "transcript"].contains(&input.kind.as_str()) {
+        return Err("자료 종류가 올바르지 않습니다.".into());
+    }
+    let resolved = {
+        let c = conn(&state);
+        check_project(&c, input.project_id)?;
+        resolve(&c, input.provider.as_deref())?
+    };
+    let job_id = format!("job-{}", chrono::Utc::now().timestamp_millis());
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = state.job.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err("이미 분석이 진행 중입니다.".into());
+        }
+        *slot = Some((job_id.clone(), cancel.clone()));
+    }
+    let id = job_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let res = job::run(app.clone(), id.clone(), input, resolved, cancel).await;
+        *app.state::<AppState>().job.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = match res {
+            Ok(out) => app.emit("job-done", json!({"job_id": id, "doc_id": out.doc_id, "failed": out.failed})),
+            Err(message) => app.emit("job-error", json!({"job_id": id, "message": message})),
+        };
+    });
+    Ok(job_id)
+}
+
+#[tauri::command]
+fn cancel_analysis(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some((_, cancel)) = state.job.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+// ---------- 바탕화면 위젯 ----------
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn setting(app: &AppHandle, key: &str) -> Option<String> {
+    let state = app.state::<AppState>();
+    let c = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    db::get_setting(&c, key)
+}
+
+fn set_setting(app: &AppHandle, key: &str, value: &str) {
+    let state = app.state::<AppState>();
+    let c = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = db::set_setting(&c, key, value);
+}
+
+fn open_widget(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("widget").is_some() {
+        return Ok(());
+    }
+    let pinned = setting(app, "widget_pin").as_deref() != Some("0");
+    let w = tauri::WebviewWindowBuilder::new(app, "widget", tauri::WebviewUrl::App("widget.html".into()))
+        .title("일감 위젯")
+        .inner_size(320.0, 460.0)
+        .min_inner_size(260.0, 220.0)
+        .decorations(false)
+        .skip_taskbar(true)
+        .always_on_top(pinned)
+        .build()
+        .map_err(|_| "위젯을 열지 못했습니다.".to_string())?;
+    // 지난번 위치가 지금 연결된 모니터 안에 있을 때만 그 자리로 옮긴다.
+    let pos = setting(app, "widget_pos").and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+    });
+    if let Some((x, y)) = pos {
+        let visible = w.available_monitors().unwrap_or_default().iter().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            x >= p.x && y >= p.y && x < p.x + s.width as i32 - 80 && y < p.y + s.height as i32 - 80
+        });
+        if visible {
+            let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn widget_is_open(app: AppHandle) -> bool {
+    app.get_webview_window("widget").is_some()
+}
+
+/// 위젯을 켜거나 끈다. 켜진 상태면 true.
+#[tauri::command]
+async fn toggle_widget(app: AppHandle) -> Result<bool, String> {
+    if let Some(w) = app.get_webview_window("widget") {
+        set_setting(&app, "widget_open", "0");
+        // 본 창이 숨겨져 있으면 앱이 사라진 것처럼 보이므로 다시 보여 준다.
+        show_main_window(&app);
+        let _ = w.close();
+        return Ok(false);
+    }
+    open_widget(&app)?;
+    set_setting(&app, "widget_open", "1");
+    Ok(true)
+}
+
+#[tauri::command]
+fn widget_pin(app: AppHandle, pinned: Option<bool>) -> bool {
+    if let Some(p) = pinned {
+        set_setting(&app, "widget_pin", if p { "1" } else { "0" });
+        if let Some(w) = app.get_webview_window("widget") {
+            let _ = w.set_always_on_top(p);
+        }
+    }
+    setting(&app, "widget_pin").as_deref() != Some("0")
+}
+
+#[tauri::command]
+async fn show_main(app: AppHandle) -> Result<(), String> {
+    show_main_window(&app);
+    Ok(())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        // 이미 켜져 있을 때 아이콘을 또 누르면 새로 띄우지 않고 기존 창을 보여 준다.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| match event {
+            // 위젯이 켜져 있으면 본 창은 닫지 않고 숨겨서 위젯이 계속 떠 있게 한다.
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                if window.app_handle().get_webview_window("widget").is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            WindowEvent::Moved(pos) if window.label() == "widget" => {
+                set_setting(window.app_handle(), "widget_pos", &format!("{},{}", pos.x, pos.y));
+            }
+            _ => {}
+        })
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let db = db::open(&dir.join("ilgam.db"))?;
+            let http = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(20))
+                .timeout(Duration::from_secs(600))
+                .build()?;
+            app.manage(AppState { db: Mutex::new(db), http, job: Mutex::new(None) });
+            if setting(app.handle(), "widget_open").as_deref() == Some("1") {
+                let _ = open_widget(app.handle());
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_projects,
+            save_project,
+            delete_project,
+            list_tasks,
+            save_task,
+            set_task_status,
+            delete_task,
+            list_docs,
+            delete_doc,
+            accept_tasks,
+            get_settings,
+            save_settings,
+            scan_paths,
+            start_analysis,
+            cancel_analysis,
+            widget_is_open,
+            toggle_widget,
+            widget_pin,
+            show_main,
+        ])
+        .run(tauri::generate_context!())
+        .expect("앱을 시작하지 못했습니다");
+}
