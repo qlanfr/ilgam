@@ -2,6 +2,7 @@ mod ai;
 mod db;
 mod ingest;
 mod job;
+mod mcp;
 
 use ai::AiConfig;
 use db::TaskInput;
@@ -458,6 +459,10 @@ async fn show_main(app: AppHandle) -> Result<(), String> {
 }
 
 pub fn run() {
+    // `ilgam --mcp`: 창 없이 Claude 같은 AI 앱과 표준 입출력으로 통신한다.
+    if std::env::args().any(|a| a == "--mcp") {
+        return mcp::serve();
+    }
     tauri::Builder::default()
         // 이미 켜져 있을 때 아이콘을 또 누르면 새로 띄우지 않고 기존 창을 보여 준다.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))

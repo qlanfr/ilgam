@@ -86,6 +86,7 @@
   });
 
   T.event.listen('tasks-changed', load);
+  window.addEventListener('focus', load); // Claude 연결 등 앱 밖에서 바뀐 일감 반영
   setInterval(load, 60000); // 자정이 지나면 '오늘'이 바뀌므로 주기적으로 다시 그린다.
   invoke('widget_pin', {}).then(setPin);
   load();

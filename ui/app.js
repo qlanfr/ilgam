@@ -581,6 +581,11 @@ async function init() {
     setWidget(on);
     if (on) toast('위젯을 켰습니다. 이 창을 닫아도 위젯은 남아 있습니다.');
   });
+  // 다른 프로그램(Claude 연결 등)이 일감을 바꿨을 수 있으니 창으로 돌아올 때 다시 불러온다.
+  window.addEventListener('focus', async () => {
+    if (document.querySelector('dialog[open]') || !['board', 'calendar'].includes(state.view)) return;
+    await loadAll(); render();
+  });
   await listen('tasks-changed', async () => {
     if (T) invoke('widget_is_open').then(setWidget);
     // 입력 중인 화면을 건드리지 않도록 보드·캘린더에서만 다시 그린다.
