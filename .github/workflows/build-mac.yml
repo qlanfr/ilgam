@@ -33,7 +33,7 @@ jobs:
           BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)
           echo "실행 파일: $BIN"
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}' | "$BIN" --mcp | tee mcp.out
-          grep -q '"today"' mcp.out
+          grep -q 'today' mcp.out  # 응답 안에서는 따옴표가 이스케이프되어 있다
       - uses: actions/upload-artifact@v4
         with:
           name: ilgam-mac
