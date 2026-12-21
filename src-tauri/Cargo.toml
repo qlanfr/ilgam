@@ -1,6 +1,6 @@
 [package]
 name = "ilgam"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI schedule manager: paste chats, meeting transcripts or files, get a summary and tasks"
 license = "MIT"
 repository = "https://github.com/qlanfr/ilgam"

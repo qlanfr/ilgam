@@ -339,8 +339,39 @@ async fn read_bytes(path: &Path) -> Result<Vec<u8>, AiError> {
         .ok_or_else(|| AiError::fatal("녹음 파일을 읽지 못했습니다."))
 }
 
+/// 마이크 받아쓰기용: 메모리에 있는 짧은 WAV 조각을 받아 적는다. 말소리가 없으면 빈 문자열.
+pub async fn transcribe_wav(http: &Client, cfg: &AiConfig, bytes: Vec<u8>) -> Result<String, String> {
+    let res = match cfg.provider.as_str() {
+        "openai" => openai_transcription(http, cfg, bytes, "wav").await,
+        "gemini" => {
+            use base64::Engine;
+            let body = json!({
+                "contents": [{"role": "user", "parts": [
+                    {"text": LIVE_PROMPT},
+                    {"inline_data": {"mime_type": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(&bytes)}}
+                ]}]
+            });
+            let url = format!("{GEMINI_BASE}/v1beta/models/{}:generateContent", cfg.model);
+            match send(http.post(url).header("x-goog-api-key", &cfg.key).json(&body)).await {
+                // 말소리가 없으면 Gemini는 아무것도 돌려주지 않는다. 오류가 아니다.
+                Ok(v) => Ok(gemini_text(&v).unwrap_or_default()),
+                Err(e) => Err(e),
+            }
+        }
+        _ => return Err("음성 전사는 OpenAI 또는 Gemini에서만 됩니다.".into()),
+    };
+    res.map(|t| t.trim().to_string()).map_err(|e| e.message)
+}
+
+const LIVE_PROMPT: &str = "이 짧은 녹음을 들리는 그대로, 말한 언어 그대로 받아 적어 주세요. \
+전사문만 출력하고 설명은 쓰지 않습니다. 말소리가 없으면 아무것도 출력하지 않습니다.";
+
 async fn transcribe_openai(http: &Client, cfg: &AiConfig, path: &Path, ext: &str) -> Result<String, AiError> {
     let bytes = read_bytes(path).await?;
+    openai_transcription(http, cfg, bytes, ext).await
+}
+
+async fn openai_transcription(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str) -> Result<String, AiError> {
     let file = reqwest::multipart::Part::bytes(bytes)
         .file_name(format!("audio.{ext}"))
         .mime_str(audio_mime(ext))

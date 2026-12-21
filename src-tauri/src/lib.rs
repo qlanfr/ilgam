@@ -291,6 +291,38 @@ fn provider_label(p: &str) -> &'static str {
     }
 }
 
+/// 받아쓰기 엔진: 설정에서 고른 쪽에 키가 없으면 다른 쪽을 쓴다.
+fn pick_transcriber(s: &Settings) -> Option<AiConfig> {
+    let make = |p: &str| {
+        key_get(p).map(|key| AiConfig {
+            provider: p.to_string(),
+            model: if p == "openai" { s.openai_transcribe_model.clone() } else { s.gemini_model.clone() },
+            key,
+        })
+    };
+    let other = if s.transcriber == "openai" { "gemini" } else { "openai" };
+    make(&s.transcriber).or_else(|| make(other))
+}
+
+/// 마이크로 녹음한 짧은 조각(16kHz 모노 WAV, base64)을 글로 받아 적는다.
+#[tauri::command]
+async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<String, String> {
+    use base64::Engine;
+    let bad = || "녹음 조각이 올바르지 않습니다.".to_string();
+    // 10초 조각은 약 320KB다. 넉넉히 잡아도 4MB를 넘으면 받지 않는다.
+    if wav.len() > 6 * 1024 * 1024 {
+        return Err(bad());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(wav.as_bytes()).map_err(|_| bad())?;
+    if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(bad());
+    }
+    let cfg = pick_transcriber(&load_settings(&conn(&state)))
+        .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
+    let http = state.http.clone();
+    ai::transcribe_wav(&http, &cfg, bytes).await
+}
+
 /// 이번 분석에 쓸 AI와 받아쓰기 엔진을 정한다. 키가 없으면 여기서 바로 알려 준다.
 fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, String> {
     let s = load_settings(c);
@@ -305,17 +337,9 @@ fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, Stri
         "openai" => s.openai_model.clone(),
         _ => s.gemini_model.clone(),
     };
-    let transcriber = |p: &str| {
-        key_get(p).map(|key| AiConfig {
-            provider: p.to_string(),
-            model: if p == "openai" { s.openai_transcribe_model.clone() } else { s.gemini_model.clone() },
-            key,
-        })
-    };
-    let other = if s.transcriber == "openai" { "gemini" } else { "openai" };
     Ok(job::Resolved {
         ai: AiConfig { provider, model, key },
-        transcriber: transcriber(&s.transcriber).or_else(|| transcriber(other)),
+        transcriber: pick_transcriber(&s),
         lang: if s.lang.is_empty() { "ko".into() } else { s.lang.clone() },
     })
 }
@@ -535,6 +559,7 @@ pub fn run() {
             set_lang,
             scan_paths,
             start_analysis,
+            transcribe_chunk,
             cancel_analysis,
             widget_is_open,
             toggle_widget,

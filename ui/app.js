@@ -112,7 +112,8 @@ async function refresh() { await loadAll(); render(); }
 // ---------- 사이드바 ----------
 function renderSide() {
   $('nav').replaceChildren(...VIEWS().map(([id, name]) =>
-    h('button', { class: 'side-item', type: 'button', 'aria-current': state.view === id ? 'true' : null, onclick: () => go(id) }, h('span', {}, name))));
+    h('button', { class: 'side-item', type: 'button', 'aria-current': state.view === id ? 'true' : null, onclick: () => go(id) }, h('span', {}, name),
+      id === 'inbox' && rec.on && h('i', { class: 'rec-dot', role: 'img', 'aria-label': tr('녹음 중'), title: tr('녹음 중') }))));
   const open = (pred) => state.tasks.filter((t) => t.status !== 'done' && pred(t)).length;
   const item = (key, name, count) =>
     h('button', { class: 'side-item', type: 'button', 'aria-current': state.project === key ? 'true' : null,
@@ -349,6 +350,8 @@ async function pick(directory) {
 async function startJob() {
   const ib = state.inbox;
   if (ib.job) return;
+  if (rec.on) await stopRec(); // 마지막 조각까지 받아 적은 뒤 시작한다
+  if (!ib.text.trim() && !(ib.scan && ib.scan.total > 0)) return;
   ib.job = { id: null, stage: 'read', done: 0, total: 0, message: tr('준비 중') };
   render();
   try {
@@ -357,6 +360,94 @@ async function startJob() {
       project_id: ib.project === undefined ? null : ib.project } });
   } catch { ib.job = null; render(); }
 }
+// ---------- 마이크 받아쓰기 ----------
+// 마이크 소리를 10초쯤씩 끊어 16kHz 모노 WAV로 바꾼 뒤 받아쓰기 AI에 보낸다. 조용한 조각은 보내지 않는다.
+const CHUNK_MS = 10000;
+const rec = { on: false, stream: null, recorder: null, timer: null, tick: null, started: 0, queue: Promise.resolve(), ctx: null, failed: false };
+function recClock() {
+  const s = Math.floor((Date.now() - rec.started) / 1000);
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+}
+function appendTranscript(text) {
+  const add = (text || '').trim();
+  if (!add) return;
+  const ib = state.inbox;
+  ib.text = ib.text.trim() ? ib.text.replace(/\s+$/, '') + '\n' + add : add;
+  const ta = $('inbox-text');
+  if (!ta) return;
+  ta.value = ib.text;
+  ta.scrollTop = ta.scrollHeight;
+  ta.dispatchEvent(new Event('input')); // 시작 버튼 활성화 갱신
+}
+async function toWav(blob) {
+  const decoded = await rec.ctx.decodeAudioData(await blob.arrayBuffer());
+  const frames = Math.ceil(decoded.duration * 16000);
+  if (frames < 4800) return null; // 0.3초보다 짧으면 버린다
+  const off = new OfflineAudioContext(1, frames, 16000);
+  const src = off.createBufferSource();
+  src.buffer = decoded; src.connect(off.destination); src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+  if (Math.sqrt(sum / pcm.length) < 0.003) return null; // 거의 무음이면 보내지 않는다
+  const view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+  const bytes = new Uint8Array(view.buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function sendChunk(blob) {
+  try {
+    const wav = await toWav(blob);
+    if (!wav) return;
+    appendTranscript(await invoke('transcribe_chunk', { wav }));
+    rec.failed = false;
+  } catch (e) {
+    // 같은 오류가 조각마다 반복해서 뜨지 않게 처음 한 번만 알린다.
+    if (!rec.failed) toast(typeof e === 'string' ? trMsg(e) : tr('받아쓰지 못했습니다.'), true);
+    rec.failed = true;
+  }
+}
+function startChunk() {
+  const r = new MediaRecorder(rec.stream);
+  const parts = [];
+  r.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+  r.onstop = () => { const blob = new Blob(parts, { type: r.mimeType }); rec.queue = rec.queue.then(() => sendChunk(blob)); };
+  r.start();
+  rec.recorder = r;
+}
+async function startRec() {
+  if (rec.on) return;
+  if (!navigator.mediaDevices || !window.MediaRecorder) return toast(tr('이 환경에서는 마이크 녹음을 쓸 수 없습니다.'), true);
+  try { rec.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return toast(tr('마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.'), true); }
+  rec.ctx = rec.ctx || new AudioContext();
+  rec.on = true; rec.failed = false; rec.started = Date.now();
+  startChunk();
+  rec.timer = setInterval(() => { const old = rec.recorder; startChunk(); old.stop(); }, CHUNK_MS);
+  rec.tick = setInterval(() => { const el = $('rec-clock'); if (el) el.textContent = recClock(); }, 1000);
+  render();
+}
+/** 녹음을 멈추고, 마지막 조각까지 받아 적을 때까지 기다린다. */
+async function stopRec() {
+  if (!rec.on) return rec.queue;
+  rec.on = false;
+  clearInterval(rec.timer); clearInterval(rec.tick);
+  const stopped = new Promise((res) => rec.recorder.addEventListener('stop', res, { once: true }));
+  rec.recorder.stop();
+  await stopped;
+  rec.stream.getTracks().forEach((t) => t.stop());
+  rec.stream = null;
+  if (!document.querySelector('dialog[open]')) render();
+  await rec.queue;
+}
+
 function buildReview(doc, failed) {
   return { doc, failed: failed || [], items: (doc.result.tasks || []).map((t) => ({ ...t, checked: true })) };
 }
@@ -372,6 +463,7 @@ function viewInbox() {
       h('button', { class: 'btn', type: 'button', onclick: () => go('settings') }, tr('설정에서 키 입력')))];
   }
   const sc = ib.scan;
+  const canRec = state.settings.has_openai_key || state.settings.has_gemini_key;
   const startBtn = h('button', { class: 'btn primary', type: 'button', onclick: startJob }, tr('요약하고 일감 뽑기'));
   const sync = () => { startBtn.disabled = !ib.text.trim() && !(sc && sc.total > 0); };
   sync();
@@ -389,9 +481,17 @@ function viewInbox() {
           h('div', { class: 'seg', role: 'group', 'aria-label': tr('자료 종류') }, Object.entries(KIND()).map(([k, name]) =>
             h('button', { type: 'button', 'aria-pressed': String(ib.kind === k), onclick: () => { ib.kind = k; render(); } }, name))),
           h('span', { class: 'hint' }, tr('붙여넣기와 파일을 함께 넣어도 됩니다'))),
-        h('textarea', { class: 'input', rows: '10', 'aria-label': tr('붙여넣을 내용'), value: ib.text,
+        h('textarea', { class: 'input', id: 'inbox-text', rows: '10', 'aria-label': tr('붙여넣을 내용'), value: ib.text,
           placeholder: tr('메신저 대화나 회의 녹취록을 그대로 붙여넣으세요.'),
           oninput: (e) => { ib.text = e.target.value; sync(); } }),
+        h('div', { class: 'row between' },
+          h('div', { class: 'row' },
+            h('button', { class: 'btn' + (rec.on ? ' danger' : ''), type: 'button', disabled: !canRec, 'aria-pressed': String(rec.on),
+              onclick: () => (rec.on ? stopRec() : startRec()) }, rec.on ? tr('받아쓰기 멈추기') : tr('마이크로 받아쓰기')),
+            rec.on && h('span', { class: 'rec-live', role: 'status' }, h('i', { class: 'rec-dot', 'aria-hidden': 'true' }),
+              h('span', {}, tr('녹음 중')), h('span', { id: 'rec-clock' }, recClock()))),
+          h('span', { class: 'hint' }, rec.on ? tr('말한 내용이 10초쯤 뒤에 위 칸에 올라옵니다.')
+            : canRec ? tr('회의나 통화 내용을 말하는 대로 글로 받아 적습니다.') : tr('마이크 받아쓰기는 OpenAI 또는 Gemini 키가 있어야 합니다.'))),
         h('div', { class: 'drop' },
           h('div', {}, h('strong', {}, ib.paths.length ? fileLine : tr('파일·폴더를 창에 끌어다 놓기')),
             !ib.paths.length && h('div', { class: 'hint' }, fileLine),

@@ -242,3 +242,10 @@ body.widget { display: flex; flex-direction: column; height: 100vh; background: 
 .w-empty, .w-more { margin: 16px 4px 4px; font-size: 13px; color: var(--muted); }
 .w-add { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
 @media (hover: hover) and (pointer: fine) { .w-row:hover { background: var(--sunken); } }
+
+/* 마이크 받아쓰기 */
+.rec-live { display: inline-flex; align-items: center; gap: 6px; color: var(--danger); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rec-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: rec-pulse 1.4s ease-in-out infinite; }
+.side-item .rec-dot { margin-left: auto; }
+@keyframes rec-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }

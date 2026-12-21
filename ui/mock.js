@@ -34,6 +34,7 @@ if (!window.__TAURI__) (() => {
     save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; return db.settings; },
     scan_paths: ({ paths }) => ({ total: paths.length, text: 0, image: paths.length, pdf: 0, audio: 0, skipped: 0, bytes: 0 }),
     cancel_analysis: () => {},
+    transcribe_chunk: () => '(미리보기) 받아쓴 문장입니다.',
     start_analysis: ({ input }) => {
       const job_id = 'job-mock';
       let n = 0;

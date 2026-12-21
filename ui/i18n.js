@@ -166,6 +166,19 @@
     '정리가 끝났습니다. 일감 제안을 확인해 주세요.': ['Done. Review the suggested tasks.', '整理が終わりました。タスク候補を確認してください。', '整理完成。请确认任务建议。'],
     '진행 중인 정리를 마친 뒤에 파일을 넣어 주세요.': ['Finish the current summary before adding files.', '進行中の整理が終わってからファイルを追加してください。', '请在当前整理完成后再添加文件。'],
 
+    // ----- 마이크 받아쓰기 -----
+    '마이크로 받아쓰기': ['Dictate with microphone', 'マイクで文字起こし', '用麦克风转写'],
+    '받아쓰기 멈추기': ['Stop dictation', '文字起こしを停止', '停止转写'],
+    '녹음 중': ['Recording', '録音中', '正在录音'],
+    '말한 내용이 10초쯤 뒤에 위 칸에 올라옵니다.': ['What you say shows up in the box above about 10 seconds later.', '話した内容は約10秒後に上の欄に表示されます。', '说话内容约 10 秒后会出现在上方的输入框中。'],
+    '회의나 통화 내용을 말하는 대로 글로 받아 적습니다.': ['Turns a meeting or call into text as people speak.', '会議や通話の内容を話すそばから文字にします。', '将会议或通话内容边说边转成文字。'],
+    '마이크 받아쓰기는 OpenAI 또는 Gemini 키가 있어야 합니다.': ['Microphone dictation needs an OpenAI or Gemini key.', 'マイクの文字起こしには OpenAI または Gemini のキーが必要です。', '麦克风转写需要 OpenAI 或 Gemini 密钥。'],
+    '이 환경에서는 마이크 녹음을 쓸 수 없습니다.': ["Microphone recording isn't available here.", 'この環境ではマイク録音を使えません。', '当前环境无法使用麦克风录音。'],
+    '마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.': ["Can't use the microphone. Check that it is connected and allowed.", 'マイクを使えません。接続と権限を確認してください。', '无法使用麦克风，请检查连接和权限。'],
+    '받아쓰지 못했습니다.': ["Couldn't transcribe that part.", '文字起こしできませんでした。', '无法转写。'],
+    '녹음 조각이 올바르지 않습니다.': ['Invalid audio chunk.', '録音データが正しくありません。', '录音片段无效。'],
+    '받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.': ['No OpenAI or Gemini key for transcription. Add one in Settings.', 'OpenAI または Gemini のキーがありません。設定でキーを入力してください。', '没有可用于转写的 OpenAI 或 Gemini 密钥，请在设置中输入。'],
+
     // ----- 정리 기록 -----
     'AI로 정리한 요약이 여기에 쌓입니다.': ['Summaries made with AI collect here.', 'AI で整理した要約がここにたまります。', '用 AI 整理的摘要会保存在这里。'],
     '일감 제안 {n}개 확인': [pl('Review {n} suggested task', 'Review {n} suggested tasks'), 'タスク候補 {n} 件を確認', '查看 {n} 个任务建议'],
