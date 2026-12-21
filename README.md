@@ -89,6 +89,16 @@ Windows (use the folder where Ilgam is installed; right-click the shortcut → O
 
 Then ask in a normal chat, for example "What is due this week in Ilgam?" or "Add a task for tomorrow 3 pm: call the supplier".
 
+### Slack, Discord, Jira and other tools
+
+Ilgam does not connect to these services itself. If your Claude app has a connector for one of them, Claude can read from it and write to Ilgam in the same chat, so no extra setup is needed in Ilgam:
+
+- "Pull the action items from this week's messages in the #planning Slack channel and add them to Ilgam."
+- "Add my open Jira issues that are due this month to Ilgam, in the Launch project."
+- "Create Jira issues for the Ilgam tasks that are due this week."
+
+Which connectors are available depends on your Claude plan and workspace. Without one, export or copy the conversation and paste it into **AI summary**.
+
 ## Build from source
 
 You need [Rust](https://rustup.rs), Node.js, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
