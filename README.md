@@ -1,0 +1,113 @@
+# Ilgam (일감)
+
+A local desktop app that turns chat logs, meeting transcripts and piles of files into a summary and a task board.
+
+Paste a conversation or drop a folder of screenshots, recordings, PDFs and documents. Ilgam asks the AI you choose for a summary and a list of suggested tasks with due dates and assignees. You review the suggestions, fix what is wrong, and add them to a kanban board and calendar.
+
+한국어 설명은 [README.ko.md](README.ko.md)에 있습니다.
+
+## What it does
+
+- **Board and calendar.** To do / In progress / Done columns, drag to change status, month view, search, filter by assignee.
+- **Projects.** Tasks, summaries and the calendar can be scoped to a project.
+- **AI summary.** Paste text or add files. You get a summary, key points, decisions, and suggested tasks. Nothing is added to the board until you confirm it.
+- **Any number of files.** Folders are scanned recursively. Images go to the AI in batches, and a file that fails is listed while the rest is still summarized.
+- **Recordings.** Audio is transcribed with OpenAI or Gemini, then summarized by the AI you picked.
+- **Desktop widget.** A small always-on-top window with overdue, today and the next 7 days.
+- **Claude connection (MCP).** The Claude desktop app can read, add and update your tasks.
+- **Four languages.** Korean, English, Japanese and Simplified Chinese. The AI writes summaries and tasks in the language you choose.
+
+Supported files: `txt` `md` `csv` `docx` `pptx` `xlsx`, `png` `jpg` `webp` `gif` `bmp`, `pdf`, `mp3` `m4a` `wav` `mp4` and similar audio formats.
+
+## Install
+
+Download the installer for your system from [Releases](https://github.com/qlanfr/ilgam/releases).
+
+The builds are not code-signed, so the first launch shows a warning:
+
+- **Windows**: SmartScreen says the app is unrecognized. Choose **More info → Run anyway**.
+- **macOS**: right-click the app and choose **Open**. If it is still blocked, go to System Settings → Privacy & Security and choose **Open Anyway**.
+
+## Set up
+
+1. Open **Settings** and paste an API key for Claude, OpenAI or Gemini. One key is enough.
+2. Choose the default AI. For recordings you need an OpenAI or Gemini key, because Claude does not accept audio.
+3. Model names can be edited in Settings if a default is not available on your account.
+
+You pay your AI provider for what you use. A folder of 1,000 images means roughly 100 requests.
+
+## Your data
+
+- Tasks, projects and summaries are stored in a SQLite file on your computer.
+  - Windows: `%APPDATA%\com.formicslab.ilgam\ilgam.db`
+  - macOS: `~/Library/Application Support/com.formicslab.ilgam/ilgam.db`
+- API keys are stored in the operating system's secure storage (Windows Credential Manager, macOS Keychain), not in the database.
+- There is no Ilgam server, account or telemetry.
+- When you run an AI summary, the text and files you added are sent to the AI provider you selected (Anthropic, OpenAI or Google). Their data policies apply to that content. Nothing is sent anywhere otherwise.
+
+## Limits
+
+- PDFs up to 20 MB, documents up to 50 MB, images up to 80 MB each.
+- OpenAI transcription accepts recordings up to 25 MB. Use Gemini for longer ones.
+- `xlsx` files are read as text cells only. Numeric cells are skipped.
+- Data is not synced between computers.
+
+## Connect to the Claude desktop app
+
+Ilgam can run as a local MCP server, so Claude can list, add and update tasks. Deleting is not exposed.
+
+1. In Claude, open Settings → Developer → Edit Config to open `claude_desktop_config.json`.
+2. Add an `ilgam` entry under `mcpServers`, using the path to the Ilgam executable on your computer.
+
+macOS:
+
+```json
+{
+  "mcpServers": {
+    "ilgam": {
+      "command": "/Applications/Ilgam.app/Contents/MacOS/ilgam",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Windows (use the folder where Ilgam is installed; right-click the shortcut → Open file location):
+
+```json
+{
+  "mcpServers": {
+    "ilgam": {
+      "command": "C:\\path\\to\\ilgam.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+3. Quit Claude completely and start it again.
+
+Then ask in a normal chat, for example "What is due this week in Ilgam?" or "Add a task for tomorrow 3 pm: call the supplier".
+
+## Build from source
+
+You need [Rust](https://rustup.rs), Node.js, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+
+```sh
+cd src-tauri
+cargo test --lib
+cd ..
+npx @tauri-apps/cli@2 build
+```
+
+The frontend in `ui/` is plain HTML, CSS and JavaScript with no build step. The Rust backend is in `src-tauri/src/`.
+
+To preview the interface in a browser with sample data, serve the `ui/` folder with any static file server and open `index.html`. Add `?lang=en`, `?lang=ja` or `?lang=zh` to check a language.
+
+### Translations
+
+All interface text lives in [ui/i18n.js](ui/i18n.js). The Korean source string is the key, followed by the English, Japanese and Chinese versions. Corrections are welcome.
+
+## License
+
+[MIT](LICENSE)

@@ -183,6 +183,9 @@ pub struct Settings {
     pub openai_model: String,
     pub openai_transcribe_model: String,
     pub gemini_model: String,
+    /// 화면·AI 결과 언어(ko, en, ja, zh). 아직 정하지 않았으면 빈 문자열.
+    #[serde(default)]
+    pub lang: String,
     #[serde(default)]
     pub has_claude_key: bool,
     #[serde(default)]
@@ -190,6 +193,8 @@ pub struct Settings {
     #[serde(default)]
     pub has_gemini_key: bool,
 }
+
+pub const LANGS: [&str; 4] = ["ko", "en", "ja", "zh"];
 
 fn load_settings(c: &Connection) -> Settings {
     let get = |k: &str, d: &str| db::get_setting(c, k).filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string());
@@ -200,6 +205,7 @@ fn load_settings(c: &Connection) -> Settings {
         openai_model: get("openai_model", "gpt-6.3-astra"),
         openai_transcribe_model: get("openai_transcribe_model", "gpt-transcribe"),
         gemini_model: get("gemini_model", "gemini-3.8-flash"),
+        lang: db::get_setting(c, "lang").filter(|l| LANGS.contains(&l.as_str())).unwrap_or_default(),
         has_claude_key: key_get("claude").is_some(),
         has_openai_key: key_get("openai").is_some(),
         has_gemini_key: key_get("gemini").is_some(),
@@ -223,7 +229,10 @@ pub struct KeyInput {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, settings: Settings, keys: KeyInput) -> Result<Settings, String> {
+fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings, keys: KeyInput) -> Result<Settings, String> {
+    if !settings.lang.is_empty() && !LANGS.contains(&settings.lang.as_str()) {
+        return Err("언어 값이 올바르지 않습니다.".into());
+    }
     if !ai::PROVIDERS.contains(&settings.provider.as_str()) {
         return Err("기본 AI 값이 올바르지 않습니다.".into());
     }
@@ -256,7 +265,22 @@ fn save_settings(state: State<'_, AppState>, settings: Settings, keys: KeyInput)
     for (k, m) in models {
         db::set_setting(&c, k, m.trim()).map_err(db_err)?;
     }
+    if !settings.lang.is_empty() {
+        db::set_setting(&c, "lang", &settings.lang).map_err(db_err)?;
+        let _ = app.emit("lang-changed", &settings.lang);
+    }
     Ok(load_settings(&c))
+}
+
+/// 화면 언어만 바꾼다(첫 실행 때 OS 언어를 기록하는 데도 쓴다).
+#[tauri::command]
+fn set_lang(app: AppHandle, state: State<'_, AppState>, lang: String) -> Result<(), String> {
+    if !LANGS.contains(&lang.as_str()) {
+        return Err("언어 값이 올바르지 않습니다.".into());
+    }
+    db::set_setting(&conn(&state), "lang", &lang).map_err(db_err)?;
+    let _ = app.emit("lang-changed", &lang);
+    Ok(())
 }
 
 fn provider_label(p: &str) -> &'static str {
@@ -292,6 +316,7 @@ fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, Stri
     Ok(job::Resolved {
         ai: AiConfig { provider, model, key },
         transcriber: transcriber(&s.transcriber).or_else(|| transcriber(other)),
+        lang: if s.lang.is_empty() { "ko".into() } else { s.lang.clone() },
     })
 }
 
@@ -331,7 +356,7 @@ async fn start_analysis(app: AppHandle, state: State<'_, AppState>, input: job::
     if input.text.trim().is_empty() && input.paths.is_empty() {
         return Err("정리할 내용을 붙여넣거나 파일을 넣어 주세요.".into());
     }
-    if !["auto", "kakao", "transcript"].contains(&input.kind.as_str()) {
+    if !["auto", "chat", "transcript"].contains(&input.kind.as_str()) {
         return Err("자료 종류가 올바르지 않습니다.".into());
     }
     let resolved = {
@@ -507,6 +532,7 @@ pub fn run() {
             accept_tasks,
             get_settings,
             save_settings,
+            set_lang,
             scan_paths,
             start_analysis,
             cancel_analysis,

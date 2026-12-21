@@ -1,7 +1,9 @@
 [package]
 name = "ilgam"
 version = "0.1.0"
-description = "AI 일정 관리 (카톡/녹취록/파일 → 요약 + 일감)"
+description = "AI schedule manager: paste chats, meeting transcripts or files, get a summary and tasks"
+license = "MIT"
+repository = "https://github.com/qlanfr/ilgam"
 edition = "2021"
 
 [lib]

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-i18n-doc="일감 · AI 일정 관리">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,11 +9,11 @@
 <body>
   <div id="app">
     <aside class="side">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>일감</div>
-      <nav id="nav" aria-label="화면"></nav>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span data-i18n="@brand">일감</span></div>
+      <nav id="nav" aria-label="화면" data-i18n-aria="화면"></nav>
       <div class="side-head">
-        <span>프로젝트</span>
-        <button id="add-project" class="icon-btn" type="button" aria-label="새 프로젝트 만들기">+</button>
+        <span data-i18n="@projects">프로젝트</span>
+        <button id="add-project" class="icon-btn" type="button" aria-label="새 프로젝트 만들기" data-i18n-aria="새 프로젝트 만들기">+</button>
       </div>
       <div id="projects" class="side-list"></div>
       <button id="widget-toggle" class="btn side-foot" type="button">바탕화면 위젯 켜기</button>
@@ -24,8 +24,9 @@
   <dialog id="task-dialog" aria-labelledby="task-dialog-title"></dialog>
   <dialog id="project-dialog" aria-labelledby="project-dialog-title"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <div id="drop-veil" hidden><div>여기에 놓으면 AI 정리에 추가됩니다</div></div>
+  <div id="drop-veil" hidden><div data-i18n="여기에 놓으면 AI 정리에 추가됩니다">여기에 놓으면 AI 정리에 추가됩니다</div></div>
 
+  <script src="i18n.js"></script>
   <script src="mock.js"></script>
   <script src="app.js"></script>
 </body>

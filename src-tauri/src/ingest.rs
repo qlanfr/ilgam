@@ -135,7 +135,7 @@ pub fn decode(bytes: &[u8]) -> String {
     }
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
-        // 옛 카톡 내보내기·메모장 파일은 CP949(EUC-KR)인 경우가 많다.
+        // 옛 메신저 내보내기·메모장 파일은 CP949(EUC-KR)인 경우가 많다.
         Err(_) => encoding_rs::EUC_KR.decode(bytes).0.into_owned(),
     }
 }
@@ -335,10 +335,10 @@ mod tests {
         let (cp949, _, _) = encoding_rs::EUC_KR.encode("회의는 내일");
         assert_eq!(decode(&cp949), "회의는 내일");
         let mut utf16 = vec![0xFF, 0xFE];
-        for u in "카톡".encode_utf16() {
+        for u in "대화".encode_utf16() {
             utf16.extend_from_slice(&u.to_le_bytes());
         }
-        assert_eq!(decode(&utf16), "카톡");
+        assert_eq!(decode(&utf16), "대화");
     }
 
     #[test]

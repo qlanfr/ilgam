@@ -48,6 +48,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
          CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
          CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     )?;
+    // 예전 자료 종류 이름('kakao')을 지금 이름('chat')으로 맞춘다.
+    conn.execute("UPDATE docs SET kind='chat' WHERE kind='kakao'", [])?;
     Ok(conn)
 }
 

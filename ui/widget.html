@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-i18n-doc="일감 위젯">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,17 +9,18 @@
 <body class="widget">
   <header class="w-head" data-tauri-drag-region>
     <span class="brand-mark" aria-hidden="true" data-tauri-drag-region></span>
-    <select id="w-project" class="w-select" aria-label="프로젝트"></select>
+    <select id="w-project" class="w-select" aria-label="프로젝트" data-i18n-aria="프로젝트"></select>
     <span class="w-grip" data-tauri-drag-region></span>
     <button id="w-pin" class="icon-btn" type="button"></button>
-    <button id="w-open" class="icon-btn" type="button" aria-label="일감 앱 열기" title="일감 앱 열기">↗</button>
-    <button id="w-close" class="icon-btn" type="button" aria-label="위젯 끄기" title="위젯 끄기">×</button>
+    <button id="w-open" class="icon-btn" type="button" aria-label="일감 앱 열기" title="일감 앱 열기" data-i18n-aria="일감 앱 열기" data-i18n-tip="일감 앱 열기">↗</button>
+    <button id="w-close" class="icon-btn" type="button" aria-label="위젯 끄기" title="위젯 끄기" data-i18n-aria="위젯 끄기" data-i18n-tip="위젯 끄기">×</button>
   </header>
   <main id="w-list" class="w-list"></main>
   <form id="w-add" class="w-add">
-    <input id="w-title" class="input" maxlength="200" placeholder="오늘 할 일 추가" aria-label="오늘 할 일 추가">
-    <button class="btn primary" type="submit">추가</button>
+    <input id="w-title" class="input" maxlength="200" placeholder="오늘 할 일 추가" aria-label="오늘 할 일 추가" data-i18n-ph="오늘 할 일 추가" data-i18n-aria="오늘 할 일 추가">
+    <button class="btn primary" type="submit" data-i18n="추가">추가</button>
   </form>
+  <script src="i18n.js"></script>
   <script src="widget.js"></script>
 </body>
 </html>
