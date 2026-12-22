@@ -672,6 +672,7 @@ function viewSettings() {
     claude_model: h('input', { class: 'input', value: s.claude_model }),
     openai_model: h('input', { class: 'input', value: s.openai_model }),
     openai_transcribe_model: h('input', { class: 'input', value: s.openai_transcribe_model }),
+    openai_diarize_model: h('input', { class: 'input', value: s.openai_diarize_model || '' }),
     gemini_model: h('input', { class: 'input', value: s.gemini_model }),
   };
   const saveBtn = h('button', { class: 'btn primary', type: 'submit' }, tr('설정 저장'));
@@ -690,7 +691,8 @@ function viewSettings() {
       h('div', { class: 'grid2' }, field(tr('기본으로 쓸 AI'), f.provider), field(tr('녹음 받아쓰기'), f.transcriber)),
       h('p', { class: 'hint' }, tr('녹음 파일을 글로 받아쓰는 기능은 OpenAI와 Gemini에만 있습니다. 받아쓴 글의 요약과 일감 추출은 어느 AI로든 됩니다.'))),
     section('claude'),
-    section('openai', field(tr('받아쓰기 모델 이름'), f.openai_transcribe_model)),
+    section('openai', [h('div', { class: 'grid2' }, field(tr('받아쓰기 모델 이름'), f.openai_transcribe_model), field(tr('화자 구분 모델 이름'), f.openai_diarize_model)),
+      h('p', { class: 'hint' }, tr('녹음 파일을 받아쓸 때 말하는 사람을 화자 A, B로 구분합니다. 비워 두면 구분하지 않습니다. Gemini는 따로 설정하지 않아도 구분합니다.'))]),
     section('gemini'),
     h('div', { class: 'row between' },
       h('span', { class: 'hint' }, tr('API 키는 이 컴퓨터의 보안 저장소(Windows 자격 증명 관리자, macOS 키체인)에만 저장됩니다.')), saveBtn));
@@ -703,7 +705,7 @@ function viewSettings() {
     try {
       state.settings = await call('save_settings', { keys, settings: { ...s, lang: f.lang.value,
         provider: f.provider.value, transcriber: f.transcriber.value, claude_model: f.claude_model.value,
-        openai_model: f.openai_model.value, openai_transcribe_model: f.openai_transcribe_model.value, gemini_model: f.gemini_model.value } });
+        openai_model: f.openai_model.value, openai_transcribe_model: f.openai_transcribe_model.value, openai_diarize_model: f.openai_diarize_model.value.trim(), gemini_model: f.gemini_model.value } });
       if (f.lang.value !== I18N.lang) { I18N.setLang(f.lang.value); I18N.applyStatic(); }
       toast(tr('설정을 저장했습니다.')); render();
     } catch { saveBtn.disabled = false; }

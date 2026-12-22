@@ -13,6 +13,7 @@ Paste a conversation or drop a folder of screenshots, recordings, PDFs and docum
 - **AI summary.** Paste text or add files. You get a summary, key points, decisions, and suggested tasks. Nothing is added to the board until you confirm it.
 - **Any number of files.** Folders are scanned recursively. Images go to the AI in batches, and a file that fails is listed while the rest is still summarized.
 - **Recordings.** Audio is transcribed with OpenAI or Gemini, then summarized by the AI you picked.
+- **Speaker labels.** Recordings are transcribed with speakers marked as Speaker A, B, C, so the summary can tell who agreed to do what. Names are not detected from voices.
 - **Live dictation.** Press the microphone button in AI summary and speech is turned into text about every 10 seconds, using your OpenAI or Gemini key. The microphone is on only while you record.
 - **Desktop widget.** A small always-on-top window with overdue, today and the next 7 days.
 - **Claude connection (MCP).** The Claude desktop app can read, add and update your tasks.

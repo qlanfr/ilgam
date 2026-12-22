@@ -182,6 +182,9 @@ pub struct Settings {
     pub claude_model: String,
     pub openai_model: String,
     pub openai_transcribe_model: String,
+    /// OpenAI 화자 구분 받아쓰기 모델. 비어 있으면 화자 구분을 하지 않는다.
+    #[serde(default)]
+    pub openai_diarize_model: String,
     pub gemini_model: String,
     /// 화면·AI 결과 언어(ko, en, ja, zh). 아직 정하지 않았으면 빈 문자열.
     #[serde(default)]
@@ -204,6 +207,8 @@ fn load_settings(c: &Connection) -> Settings {
         claude_model: get("claude_model", "claude-opus-5-5"),
         openai_model: get("openai_model", "gpt-6.3-astra"),
         openai_transcribe_model: get("openai_transcribe_model", "gpt-transcribe"),
+        // 빈 값은 "화자 구분 끔"이라 그대로 둔다. 한 번도 저장한 적이 없을 때만 기본값을 쓴다.
+        openai_diarize_model: db::get_setting(c, "openai_diarize_model").unwrap_or_else(|| "gpt-4o-transcribe-diarize".to_string()),
         gemini_model: get("gemini_model", "gemini-3.8-flash"),
         lang: db::get_setting(c, "lang").filter(|l| LANGS.contains(&l.as_str())).unwrap_or_default(),
         has_claude_key: key_get("claude").is_some(),
@@ -243,6 +248,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
         ("claude_model", &settings.claude_model),
         ("openai_model", &settings.openai_model),
         ("openai_transcribe_model", &settings.openai_transcribe_model),
+        ("openai_diarize_model", &settings.openai_diarize_model),
         ("gemini_model", &settings.gemini_model),
     ];
     for (_, m) in models {
@@ -419,6 +425,7 @@ fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, Stri
     Ok(job::Resolved {
         ai: AiConfig { provider, model, key },
         transcriber: pick_transcriber(&s),
+        diarize_model: s.openai_diarize_model.clone(),
         lang: if s.lang.is_empty() { "ko".into() } else { s.lang.clone() },
     })
 }

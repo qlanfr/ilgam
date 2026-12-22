@@ -17,7 +17,7 @@ if (!window.__TAURI__) (() => {
     ],
     docs: [{ id: 1, kind: 'transcript', title: '런칭 준비 주간 회의', source_label: '파일 1개', provider: 'claude', file_count: 1, failed: [], accepted: true, created_at: '2026-12-14 10:30:00', task_count: 2, project_id: 1,
       result: { title: '런칭 준비 주간 회의', summary: '런칭 일정을 1월 둘째 주로 확정했다. 행사 장소는 이번 주 안에 예약하고, 견적서는 오늘까지 거래처에 보내기로 했다.', key_points: ['런칭 일정 확정', '행사 장소 후보 2곳'], decisions: ['런칭은 1월 둘째 주'], tasks: [] } }],
-    settings: { provider: 'claude', transcriber: 'openai', claude_model: 'claude-opus-5-5', openai_model: 'gpt-6.3-astra', openai_transcribe_model: 'gpt-transcribe', gemini_model: 'gemini-3.8-flash', has_claude_key: true, has_openai_key: false, has_gemini_key: false },
+    settings: { provider: 'claude', transcriber: 'openai', claude_model: 'claude-opus-5-5', openai_model: 'gpt-6.3-astra', openai_transcribe_model: 'gpt-transcribe', openai_diarize_model: 'gpt-4o-transcribe-diarize', gemini_model: 'gemini-3.8-flash', has_claude_key: true, has_openai_key: false, has_gemini_key: false },
   };
   const api = {
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),

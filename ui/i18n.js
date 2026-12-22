@@ -233,6 +233,8 @@
       '録音を文字に起こす機能は OpenAI と Gemini にのみあります。起こした文章の要約とタスク抽出はどの AI でもできます。',
       '只有 OpenAI 和 Gemini 支持将录音转成文字。转写后的摘要和任务提取可以使用任意 AI。'],
     '받아쓰기 모델 이름': ['Transcription model name', '文字起こしモデル名', '转写模型名称'],
+    '화자 구분 모델 이름': ['Speaker labeling model name', '話者分離モデル名', '说话人区分模型名称'],
+    '녹음 파일을 받아쓸 때 말하는 사람을 화자 A, B로 구분합니다. 비워 두면 구분하지 않습니다. Gemini는 따로 설정하지 않아도 구분합니다.': ['Labels who is speaking (Speaker A, B) when transcribing recordings. Leave empty to turn it off. Gemini labels speakers without this setting.', '録音を文字起こしするとき、話している人を話者 A、B と区別します。空欄にすると区別しません。Gemini はこの設定なしで区別します。', '转写录音时将说话人区分为说话人 A、B。留空则不区分。Gemini 无需此设置即可区分。'],
     'API 키는 이 컴퓨터의 보안 저장소(Windows 자격 증명 관리자, macOS 키체인)에만 저장됩니다.': [
       "API keys are stored only in this computer's secure storage (Windows Credential Manager, macOS Keychain).",
       'API キーはこのコンピューターの安全な保管場所（Windows 資格情報マネージャー、macOS キーチェーン）にのみ保存されます。',
