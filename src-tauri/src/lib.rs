@@ -124,6 +124,70 @@ fn delete_doc(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     db::delete_doc(&conn(&state), id).map(|_| ()).map_err(db_err)
 }
 
+/// 글 안의 화자 표시(예: "화자 A")를 이름으로 바꾼다. "화자 A1", "화자 AB"처럼 더 긴 표시는 건드리지 않는다.
+fn replace_label(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(from) {
+        let after = &rest[i + from.len()..];
+        out.push_str(&rest[..i]);
+        if after.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn rename_in_value(v: &mut serde_json::Value, pairs: &[(String, String)]) {
+    match v {
+        serde_json::Value::String(s) => {
+            for (from, to) in pairs {
+                if s.contains(from.as_str()) {
+                    *s = replace_label(s, from, to);
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| rename_in_value(x, pairs)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| rename_in_value(x, pairs)),
+        _ => {}
+    }
+}
+
+#[derive(Deserialize)]
+struct SpeakerName {
+    from: String,
+    to: String,
+}
+
+/// 정리 결과에 나온 화자 표시를 사용자가 적은 이름으로 한 번에 바꿔 저장한다.
+#[tauri::command]
+fn rename_speakers(state: State<'_, AppState>, doc: i64, names: Vec<SpeakerName>) -> Result<db::Doc, String> {
+    let bad = || "바꿀 이름이 올바르지 않습니다.".to_string();
+    if names.is_empty() || names.len() > 30 {
+        return Err(bad());
+    }
+    let mut pairs = Vec::new();
+    for n in &names {
+        let (from, to) = (n.from.trim(), n.to.trim());
+        if from.is_empty() || to.is_empty() || from.chars().count() > 30 || to.chars().count() > 60 || to.chars().any(char::is_control) {
+            return Err(bad());
+        }
+        pairs.push((from.to_string(), to.to_string()));
+    }
+    let c = conn(&state);
+    let mut d = db::get_doc(&c, doc).map_err(db_err)?.ok_or_else(|| "정리 기록을 찾지 못했습니다.".to_string())?;
+    let mut title = serde_json::Value::String(d.title.clone());
+    rename_in_value(&mut title, &pairs);
+    rename_in_value(&mut d.result, &pairs);
+    d.title = title.as_str().unwrap_or(&d.title).to_string();
+    db::update_doc_result(&c, doc, &d.title, &d.result).map_err(db_err)?;
+    Ok(d)
+}
+
 /// 사용자가 검토해 고른 제안만 일감으로 등록한다. 전부 성공하거나 전부 취소된다.
 #[tauri::command]
 fn accept_tasks(app: AppHandle, state: State<'_, AppState>, doc: i64, mut tasks: Vec<TaskInput>) -> Result<usize, String> {
@@ -642,6 +706,7 @@ pub fn run() {
             list_docs,
             delete_doc,
             accept_tasks,
+            rename_speakers,
             get_settings,
             save_settings,
             set_lang,
@@ -660,4 +725,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못했습니다");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speaker_labels_are_renamed_everywhere_but_longer_labels_are_kept() {
+        let mut v = json!({
+            "summary": "화자 A가 견적서를 맡았다. 화자 A1과 화자 AB는 다른 사람이다.",
+            "tasks": [{"title": "견적서 보내기", "assignee": "화자 A", "evidence": "화자 B: 화자 A님이 해 주세요"}],
+            "count": 2
+        });
+        let pairs = vec![("화자 A".to_string(), "김대리".to_string()), ("화자 B".to_string(), "박 과장".to_string())];
+        rename_in_value(&mut v, &pairs);
+        assert_eq!(v["summary"], "김대리가 견적서를 맡았다. 화자 A1과 화자 AB는 다른 사람이다.");
+        assert_eq!(v["tasks"][0]["assignee"], "김대리");
+        assert_eq!(v["tasks"][0]["evidence"], "박 과장: 김대리님이 해 주세요");
+        assert_eq!(v["count"], 2);
+    }
 }

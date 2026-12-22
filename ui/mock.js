@@ -28,6 +28,13 @@ if (!window.__TAURI__) (() => {
     set_task_status: ({ id, status }) => { db.tasks.find((t) => t.id === id).status = status; },
     delete_task: ({ id }) => { db.tasks = db.tasks.filter((t) => t.id !== id); },
     list_docs: () => db.docs,
+    rename_speakers: ({ doc, names }) => {
+      const d = db.docs.find((x) => x.id === doc);
+      let text = JSON.stringify([d.title, d.result]);
+      for (const n of names) text = text.split(n.from).join(n.to);
+      [d.title, d.result] = JSON.parse(text);
+      return d;
+    },
     delete_doc: ({ id }) => { db.docs = db.docs.filter((x) => x.id !== id); },
     accept_tasks: ({ doc, tasks }) => { const dd = db.docs.find((x) => x.id === doc); dd.accepted = true; dd.task_count = tasks.length; tasks.forEach((t) => db.tasks.push({ ...t, id: ++seq, doc_id: doc, project_id: dd.project_id, start_date: null })); return tasks.length; },
     get_settings: () => db.settings,

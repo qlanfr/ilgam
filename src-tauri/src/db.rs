@@ -309,6 +309,10 @@ pub fn mark_accepted(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("UPDATE docs SET accepted=1 WHERE id=?1", [id])
 }
 
+pub fn update_doc_result(c: &Connection, id: i64, title: &str, result: &Value) -> rusqlite::Result<usize> {
+    c.execute("UPDATE docs SET title=?1, result_json=?2 WHERE id=?3", params![title, result.to_string(), id])
+}
+
 pub fn delete_doc(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM docs WHERE id=?1", [id])
 }

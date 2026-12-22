@@ -179,6 +179,16 @@
     '녹음 조각이 올바르지 않습니다.': ['Invalid audio chunk.', '録音データが正しくありません。', '录音片段无效。'],
     '받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.': ['No OpenAI or Gemini key for transcription. Add one in Settings.', 'OpenAI または Gemini のキーがありません。設定でキーを入力してください。', '没有可用于转写的 OpenAI 或 Gemini 密钥，请在设置中输入。'],
 
+    // ----- 화자 이름 -----
+    '화자 이름': ['Speaker names', '話者の名前', '说话人姓名'],
+    '목소리로 구분한 화자에 이름을 붙이면 요약과 일감 제안에 한 번에 반영됩니다.': ['Give each speaker a name and it is applied to the summary and the suggested tasks at once.', '声で区別した話者に名前を付けると、要約とタスク候補にまとめて反映されます。', '为按声音区分的说话人填写姓名后，会一次性应用到摘要和任务建议中。'],
+    '이름': ['Name', '名前', '姓名'],
+    '{label}의 이름': ['Name for {label}', '{label} の名前', '{label} 的姓名'],
+    '이름 적용': ['Apply names', '名前を適用', '应用姓名'],
+    '화자 이름을 바꿨습니다.': ['Speaker names updated.', '話者の名前を変更しました。', '已更改说话人姓名。'],
+    '바꿀 이름이 올바르지 않습니다.': ['The names are not valid.', '名前が正しくありません。', '姓名无效。'],
+    '정리 기록을 찾지 못했습니다.': ["Couldn't find that summary.", 'まとめが見つかりませんでした。', '找不到该整理记录。'],
+
     // ----- 업데이트 · 후원 -----
     '새 버전 {v} 설치': ['Install version {v}', 'バージョン {v} をインストール', '安装新版本 {v}'],
     '설치하면 앱이 다시 시작됩니다.': ['The app restarts after installing.', 'インストール後にアプリが再起動します。', '安装后应用会重新启动。'],

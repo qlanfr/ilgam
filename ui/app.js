@@ -582,6 +582,47 @@ function failedBlock(failed) {
     h('summary', {}, tr('읽지 못한 항목 {n}개 — 나머지로 정리했습니다', { n: failed.length })),
     h('ul', { class: 'bullets', style: 'margin-top:8px' }, failed.slice(0, 200).map((f) => h('li', {}, `${f.name}: ${trMsg(f.reason)}`))));
 }
+// ---------- 화자 이름 바꾸기 ----------
+const SPEAKER_RE = /(?:화자|Speaker|話者|说话人|發言者|发言人)\s?(?:[A-Z]|\d{1,2})(?![A-Za-z0-9])/g;
+/** 요약과 일감 제안에 나온 화자 표시("화자 A" 등)를 나온 순서대로 모은다. */
+function speakerLabels(rv) {
+  const text = JSON.stringify([rv.doc.title, rv.doc.result, rv.items]);
+  return [...new Set(text.match(SPEAKER_RE) || [])].slice(0, 30);
+}
+function renameLabel(text, from, to) {
+  if (typeof text !== 'string' || !text.includes(from)) return text;
+  return text.replace(new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9])', 'g'), () => to);
+}
+function speakerPanel(rv) {
+  const labels = speakerLabels(rv);
+  if (!labels.length) return null;
+  const inputs = labels.map((l) => h('input', { class: 'input', maxlength: '60', placeholder: tr('이름'), 'aria-label': tr('{label}의 이름', { label: l }) }));
+  const apply = h('button', { class: 'btn', type: 'submit' }, tr('이름 적용'));
+  const form = h('form', { class: 'panel' },
+    h('h2', {}, tr('화자 이름')),
+    h('p', { class: 'hint' }, tr('목소리로 구분한 화자에 이름을 붙이면 요약과 일감 제안에 한 번에 반영됩니다.')),
+    h('div', { class: 'speakers' }, labels.map((l, i) => h('label', { class: 'speaker' }, h('span', {}, l), inputs[i]))),
+    h('div', { class: 'row end' }, apply));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const names = labels.map((l, i) => ({ from: l, to: inputs[i].value.trim() })).filter((n) => n.to && n.to !== n.from);
+    if (!names.length || apply.disabled) return;
+    apply.disabled = true;
+    try {
+      const doc = await call('rename_speakers', { doc: rv.doc.id, names });
+      rv.doc = doc;
+      // 화면에서 고치던 제안(제목·담당자 수정, 체크 여부)은 그대로 두고 화자 표시만 바꾼다.
+      for (const it of rv.items) for (const k of ['title', 'description', 'assignee', 'evidence'])
+        for (const n of names) it[k] = renameLabel(it[k], n.from, n.to);
+      const i = state.docs.findIndex((d) => d.id === doc.id);
+      if (i >= 0) state.docs[i] = doc;
+      toast(tr('화자 이름을 바꿨습니다.'));
+      render();
+    } catch { apply.disabled = false; }
+  });
+  return form;
+}
+
 function viewReview() {
   const rv = state.inbox.review, r = rv.doc.result;
   const submit = h('button', { class: 'btn primary', type: 'button' });
@@ -620,6 +661,7 @@ function viewReview() {
       h('div', { class: 'panel' },
         h('div', { class: 'row between' }, h('h2', {}, rv.doc.title), h('span', { class: 'ai-mark' }, tr('{ai}가 작성', { ai: PROVIDER[rv.doc.provider] || 'AI' }))),
         summaryBlocks(r)),
+      speakerPanel(rv),
       h('div', { class: 'panel' },
         h('div', { class: 'row between' },
           h('h2', {}, tr('일감 제안 {n}개', { n: rv.items.length })),

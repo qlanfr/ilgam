@@ -250,3 +250,9 @@ body.widget { display: flex; flex-direction: column; height: 100vh; background: 
 .side-item .rec-dot { margin-left: auto; }
 @keyframes rec-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+
+/* 화자 이름 바꾸기 */
+.speakers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
+.speaker { display: flex; align-items: center; gap: 8px; }
+.speaker > span { flex: none; min-width: 64px; font-weight: 600; }
+.speaker > .input { flex: 1; min-width: 0; }
