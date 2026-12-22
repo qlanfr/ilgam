@@ -1,5 +1,9 @@
 # 버전 태그(v0.1.0 같은 이름)를 푸시하면 윈도우·맥 설치 파일을 만들어 GitHub Releases에 초안으로 올린다.
 # 초안을 확인한 뒤 Releases 화면에서 Publish를 눌러야 공개된다.
+#
+# 자동 업데이트: 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY(업데이트 서명 키)가 있으면 서명된 업데이트 파일과
+# latest.json도 함께 올린다. 설치된 앱은 게시된 최신 릴리스의 latest.json을 보고 새 버전을 알린다.
+# 비밀값이 없으면 설치 파일만 만들고, 그 릴리스는 자동 업데이트 대상이 되지 않는다.
 name: 릴리스
 
 on:
@@ -29,11 +33,16 @@ jobs:
           - os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles app,dmg
-            files: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            files: >-
+              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+              src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+              src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
           - os: windows-latest
             targets: ''
             args: --bundles nsis
-            files: src-tauri/target/release/bundle/nsis/*.exe
+            files: >-
+              src-tauri/target/release/bundle/nsis/*.exe
+              src-tauri/target/release/bundle/nsis/*.exe.sig
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -51,10 +60,62 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
       - name: 앱 빌드
-        run: npx --yes @tauri-apps/cli@2 build ${{ matrix.args }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx --yes @tauri-apps/cli@2 build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            echo "::warning::업데이트 서명 키가 없어 자동 업데이트 파일 없이 빌드합니다."
+            npx --yes @tauri-apps/cli@2 build ${{ matrix.args }}
+          fi
       - name: 설치 파일 올리기
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" ${{ matrix.files }} --clobber
+        run: |
+          shopt -s nullglob
+          files=( ${{ matrix.files }} )
+          printf '%s\n' "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  # 설치된 앱이 읽는 업데이트 목록. 윈도우·맥 서명이 모두 있을 때만 만든다.
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: latest.json 만들어 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir sigs
+          gh release download "$TAG" --repo "$REPO" --pattern '*.sig' --dir sigs || true
+          shopt -s nullglob
+          win=( sigs/*-setup.exe.sig ); mac=( sigs/*.app.tar.gz.sig )
+          if [ ${#win[@]} -eq 0 ] && [ ${#mac[@]} -eq 0 ]; then
+            echo "::warning::서명 파일이 없어 latest.json을 만들지 않습니다."
+            exit 0
+          fi
+          if [ ${#win[@]} -ne 1 ] || [ ${#mac[@]} -ne 1 ]; then
+            echo "::error::윈도우·맥 서명 파일이 하나씩 있어야 합니다."
+            exit 1
+          fi
+          base="https://github.com/$REPO/releases/download/$TAG"
+          win_url="$base/$(basename "${win[0]}" .sig)"
+          mac_url="$base/$(basename "${mac[0]}" .sig)"
+          jq -n --arg version "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg notes "https://github.com/$REPO/releases/tag/$TAG" \
+            --arg win_url "$win_url" --arg win_sig "$(cat "${win[0]}")" \
+            --arg mac_url "$mac_url" --arg mac_sig "$(cat "${mac[0]}")" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: {
+               "windows-x86_64": {url: $win_url, signature: $win_sig},
+               "darwin-aarch64": {url: $mac_url, signature: $mac_sig},
+               "darwin-x86_64": {url: $mac_url, signature: $mac_sig}}}' > latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --repo "$REPO" --clobber

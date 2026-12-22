@@ -223,7 +223,8 @@ dialog::backdrop { background: rgba(15, 18, 26, .45); }
 }
 
 /* ---------- 사이드바 하단 · 바탕화면 위젯 ---------- */
-.side-foot { margin-top: auto; width: 100%; font-size: 13px; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.side-foot .btn { width: 100%; font-size: 13px; }
 #projects { margin-bottom: 16px; }
 body.widget { display: flex; flex-direction: column; height: 100vh; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
 .w-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); cursor: move; user-select: none; }

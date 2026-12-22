@@ -179,6 +179,28 @@
     '녹음 조각이 올바르지 않습니다.': ['Invalid audio chunk.', '録音データが正しくありません。', '录音片段无效。'],
     '받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.': ['No OpenAI or Gemini key for transcription. Add one in Settings.', 'OpenAI または Gemini のキーがありません。設定でキーを入力してください。', '没有可用于转写的 OpenAI 或 Gemini 密钥，请在设置中输入。'],
 
+    // ----- 업데이트 · 후원 -----
+    '새 버전 {v} 설치': ['Install version {v}', 'バージョン {v} をインストール', '安装新版本 {v}'],
+    '설치하면 앱이 다시 시작됩니다.': ['The app restarts after installing.', 'インストール後にアプリが再起動します。', '安装后应用会重新启动。'],
+    '내려받는 중…': ['Downloading…', 'ダウンロード中…', '正在下载…'],
+    '내려받는 중… {p}%': ['Downloading… {p}%', 'ダウンロード中… {p}%', '正在下载… {p}%'],
+    '새 버전이 있습니다: {v}': ['A new version is available: {v}', '新しいバージョンがあります: {v}', '有新版本：{v}'],
+    '최신 버전입니다.': ["You're on the latest version.", '最新バージョンです。', '已是最新版本。'],
+    '녹음이나 분석이 끝난 뒤에 업데이트해 주세요.': ['Finish recording or the analysis before updating.', '録音や分析が終わってから更新してください。', '请在录音或分析结束后再更新。'],
+    '분석이 끝난 뒤에 업데이트해 주세요.': ['Finish the analysis before updating.', '分析が終わってから更新してください。', '请在分析结束后再更新。'],
+    '앱 정보': ['About', 'アプリ情報', '关于'],
+    '버전 {v}': ['Version {v}', 'バージョン {v}', '版本 {v}'],
+    '업데이트 확인': ['Check for updates', '更新を確認', '检查更新'],
+    '확인 중…': ['Checking…', '確認中…', '正在检查…'],
+    '소스 코드 보기': ['View source code', 'ソースコードを見る', '查看源代码'],
+    '후원하기': ['Sponsor', '支援する', '赞助'],
+    '업데이트는 스토어에서 자동으로 설치됩니다.': ['Updates are installed by the store.', '更新はストアが自動でインストールします。', '更新由应用商店自动安装。'],
+    '일감은 무료 오픈소스입니다. 도움이 됐다면 후원으로 응원해 주세요.': ['Ilgam is free and open source. If it helps you, consider sponsoring it.', 'Ilgam は無料のオープンソースです。役に立ったら支援をお願いします。', 'Ilgam 是免费的开源软件。如果对你有帮助，欢迎赞助支持。'],
+    '일감은 무료 오픈소스입니다.': ['Ilgam is free and open source.', 'Ilgam は無料のオープンソースです。', 'Ilgam 是免费的开源软件。'],
+    '업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.': ["Couldn't check for updates. Check your internet connection.", '更新を確認できませんでした。インターネット接続を確認してください。', '无法检查更新，请检查网络连接。'],
+    '업데이트를 설치하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.': ["Couldn't install the update. Try again in a moment.", '更新をインストールできませんでした。しばらくしてからもう一度お試しください。', '无法安装更新，请稍后再试。'],
+    '링크를 열지 못했습니다.': ["Couldn't open the link.", 'リンクを開けませんでした。', '无法打开链接。'],
+
     // ----- 정리 기록 -----
     'AI로 정리한 요약이 여기에 쌓입니다.': ['Summaries made with AI collect here.', 'AI で整理した要約がここにたまります。', '用 AI 整理的摘要会保存在这里。'],
     '일감 제안 {n}개 확인': [pl('Review {n} suggested task', 'Review {n} suggested tasks'), 'タスク候補 {n} 件を確認', '查看 {n} 个任务建议'],

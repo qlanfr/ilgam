@@ -100,6 +100,10 @@ Windows (일감이 설치된 폴더를 씁니다. 바로가기 우클릭 → 파
 
 쓸 수 있는 커넥터는 Claude 요금제와 워크스페이스에 따라 다릅니다. 커넥터가 없으면 대화를 내보내거나 복사해서 **AI 정리**에 붙여넣으면 됩니다.
 
+## 업데이트
+
+Releases에서 받은 빌드는 앱을 켤 때 GitHub에 새 버전이 있는지 확인합니다. 새 버전이 있으면 사이드바 아래에 **새 버전 … 설치** 버튼이 나타나고, 이 버튼을 누르기 전에는 아무것도 내려받거나 설치하지 않습니다. 업데이트 파일은 서명되어 있고, 앱이 서명을 확인한 뒤에 설치합니다. 설정 → 앱 정보에서 직접 확인할 수도 있습니다.
+
 ## 소스에서 빌드
 
 [Rust](https://rustup.rs), Node.js, 운영체제별 [Tauri 준비물](https://tauri.app/start/prerequisites/)이 필요합니다.
@@ -110,6 +114,8 @@ cargo test --lib
 cd ..
 npx @tauri-apps/cli@2 build
 ```
+
+스토어용 빌드를 위한 Cargo 기능이 두 가지 있습니다. `store`는 앱 안의 자동 업데이트를 끄고(스토어가 업데이트합니다), `no-sponsor`는 후원 버튼을 숨깁니다. `npx @tauri-apps/cli@2 build --features store`처럼 넘깁니다.
 
 화면(`ui/`)은 빌드 단계가 없는 HTML·CSS·JavaScript이고, Rust 백엔드는 `src-tauri/src/`에 있습니다.
 

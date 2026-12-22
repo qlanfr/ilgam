@@ -124,6 +124,52 @@ function renderSide() {
   if (state.projects.length && state.tasks.some((t) => t.project_id == null)) rows.push(item('none', tr('미분류'), open((t) => t.project_id == null)));
   $('projects').replaceChildren(...rows);
   $('widget-toggle').textContent = state.widgetOn ? tr('바탕화면 위젯 끄기') : tr('바탕화면 위젯 켜기');
+  const ub = $('update-btn');
+  ub.hidden = !up.found;
+  if (up.found) {
+    ub.disabled = up.busy;
+    ub.title = tr('설치하면 앱이 다시 시작됩니다.');
+    ub.textContent = !up.busy ? tr('새 버전 {v} 설치', { v: up.found.version }) : up.pct == null ? tr('내려받는 중…') : tr('내려받는 중… {p}%', { p: up.pct });
+  }
+}
+
+// ---------- 업데이트 · 후원 ----------
+const up = { app: { version: '', updater: false, sponsor: false }, found: null, busy: false, pct: null, note: '' };
+/** 새 버전이 있는지 확인한다. quiet이면 실패해도 알리지 않는다(시작할 때 자동 확인). */
+async function checkUpdate(quiet) {
+  if (!up.app.updater || up.busy) return;
+  try {
+    up.found = await invoke('check_update');
+    up.note = up.found ? tr('새 버전이 있습니다: {v}', { v: up.found.version }) : tr('최신 버전입니다.');
+  } catch (e) {
+    if (quiet) return;
+    up.note = typeof e === 'string' ? trMsg(e) : tr('요청을 처리하지 못했습니다.');
+  }
+  renderSide();
+  if (state.view === 'settings' && !quiet) { const el = $('update-note'); if (el) el.textContent = up.note; }
+}
+async function installUpdate() {
+  if (up.busy || !up.found) return;
+  if (rec.on || state.inbox.job) return toast(tr('녹음이나 분석이 끝난 뒤에 업데이트해 주세요.'), true);
+  up.busy = true; up.pct = null; renderSide();
+  try { await call('install_update'); } // 성공하면 앱이 다시 시작된다
+  catch { /* call()이 이미 알렸다 */ }
+  up.busy = false; renderSide();
+}
+function aboutPanel() {
+  const a = up.app;
+  const checkBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    checkBtn.disabled = true; $('update-note').textContent = tr('확인 중…');
+    await checkUpdate(false); checkBtn.disabled = false; } }, tr('업데이트 확인'));
+  return h('div', { class: 'panel', style: 'margin-top:16px' },
+    h('div', { class: 'row between' },
+      h('h2', {}, tr('앱 정보')), h('span', { class: 'tag' }, tr('버전 {v}', { v: a.version }))),
+    h('div', { class: 'row' },
+      a.updater && checkBtn,
+      h('button', { class: 'btn', type: 'button', onclick: () => call('open_link', { kind: 'repo' }).catch(() => {}) }, tr('소스 코드 보기')),
+      a.sponsor && h('button', { class: 'btn', type: 'button', onclick: () => call('open_link', { kind: 'sponsor' }).catch(() => {}) }, tr('후원하기')),
+      h('span', { class: 'hint', id: 'update-note', role: 'status' }, a.updater ? up.note : tr('업데이트는 스토어에서 자동으로 설치됩니다.'))),
+    h('p', { class: 'hint' }, a.sponsor ? tr('일감은 무료 오픈소스입니다. 도움이 됐다면 후원으로 응원해 주세요.') : tr('일감은 무료 오픈소스입니다.')));
 }
 function go(view) { state.view = view; render(); $('main').focus(); }
 
@@ -662,7 +708,7 @@ function viewSettings() {
       toast(tr('설정을 저장했습니다.')); render();
     } catch { saveBtn.disabled = false; }
   });
-  return [h('div', { class: 'head' }, h('h1', {}, tr('설정'))), form];
+  return [h('div', { class: 'head' }, h('h1', {}, tr('설정'))), form, aboutPanel()];
 }
 
 // ---------- 그리기 ----------
@@ -729,6 +775,17 @@ async function init() {
     toast(trMsg(p.message), p.message !== CANCELLED);
     render();
   });
+  $('update-btn').addEventListener('click', installUpdate);
+  await listen('update-progress', ({ payload: p }) => {
+    up.pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
+    renderSide();
+  });
+  invoke('app_info').then((a) => {
+    up.app = a;
+    if (state.view === 'settings') render();
+    // 시작하고 잠시 뒤에 한 번만 조용히 확인한다. 설치는 사용자가 버튼을 눌러야 한다.
+    if (a.updater) setTimeout(() => checkUpdate(true), 3000);
+  }).catch(() => {});
   await listen('tauri://drag-enter', () => { $('drop-veil').hidden = false; });
   await listen('tauri://drag-leave', () => { $('drop-veil').hidden = true; });
   await listen('tauri://drag-drop', ({ payload }) => {

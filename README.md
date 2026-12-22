@@ -100,6 +100,10 @@ Ilgam does not connect to these services itself. If your Claude app has a connec
 
 Which connectors are available depends on your Claude plan and workspace. Without one, export or copy the conversation and paste it into **AI summary**.
 
+## Updates
+
+Builds downloaded from Releases check GitHub for a newer version when the app starts. If there is one, an **Install version …** button appears at the bottom of the sidebar; nothing is downloaded or installed until you press it. Update files are signed and the app verifies the signature before installing. You can also check by hand in Settings → About.
+
 ## Build from source
 
 You need [Rust](https://rustup.rs), Node.js, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
@@ -110,6 +114,8 @@ cargo test --lib
 cd ..
 npx @tauri-apps/cli@2 build
 ```
+
+Two optional Cargo features change a build for app stores: `store` turns off the in-app updater (the store updates the app) and `no-sponsor` hides the sponsor button. Pass them like `npx @tauri-apps/cli@2 build --features store`.
 
 The frontend in `ui/` is plain HTML, CSS and JavaScript with no build step. The Rust backend is in `src-tauri/src/`.
 

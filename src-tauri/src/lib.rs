@@ -291,6 +291,85 @@ fn provider_label(p: &str) -> &'static str {
     }
 }
 
+// ---------- 앱 정보 · 업데이트 · 후원 ----------
+const REPO_URL: &str = "https://github.com/qlanfr/ilgam";
+/// 후원 페이지 주소. 비어 있으면 후원 버튼이 보이지 않는다.
+const SPONSOR_URL: &str = "";
+/// 스토어용 빌드는 스토어가 업데이트하므로 앱 안의 자동 업데이트를 쓰지 않는다.
+const UPDATER_ON: bool = !cfg!(feature = "store");
+
+fn sponsor_url() -> &'static str {
+    if cfg!(feature = "no-sponsor") { "" } else { SPONSOR_URL }
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: String,
+    updater: bool,
+    sponsor: bool,
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo { version: app.package_info().version.to_string(), updater: UPDATER_ON, sponsor: !sponsor_url().is_empty() }
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+}
+
+async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !UPDATER_ON {
+        return Ok(None);
+    }
+    let fail = |_| "업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.".to_string();
+    app.updater().map_err(fail)?.check().await.map_err(fail)
+}
+
+/// 새 버전이 있으면 그 버전을 돌려준다. 내려받지는 않는다.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    Ok(find_update(&app).await?.map(|u| UpdateInfo { version: u.version }))
+}
+
+/// 새 버전을 내려받아 설치하고 앱을 다시 시작한다. 사용자가 버튼을 눌렀을 때만 부른다.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.job.lock().map(|j| j.is_some()).unwrap_or(false) {
+        return Err("분석이 끝난 뒤에 업데이트해 주세요.".into());
+    }
+    let Some(update) = find_update(&app).await? else {
+        return Ok(());
+    };
+    let progress = app.clone();
+    let mut done: u64 = 0;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                done += chunk as u64;
+                let _ = progress.emit("update-progress", json!({ "done": done, "total": total }));
+            },
+            || {},
+        )
+        .await
+        .map_err(|_| "업데이트를 설치하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.".to_string())?;
+    app.restart()
+}
+
+/// 정해 둔 주소만 기본 브라우저로 연다. 화면에서 임의의 주소를 넘길 수 없다.
+#[tauri::command]
+fn open_link(app: AppHandle, kind: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = match kind.as_str() {
+        "repo" => REPO_URL,
+        "sponsor" if !sponsor_url().is_empty() => sponsor_url(),
+        _ => return Err("링크를 열지 못했습니다.".into()),
+    };
+    app.opener().open_url(url, None::<&str>).map_err(|_| "링크를 열지 못했습니다.".to_string())
+}
+
 /// 받아쓰기 엔진: 설정에서 고른 쪽에 키가 없으면 다른 쪽을 쓴다.
 fn pick_transcriber(s: &Settings) -> Option<AiConfig> {
     let make = |p: &str| {
@@ -516,6 +595,8 @@ pub fn run() {
         // 이미 켜져 있을 때 아이콘을 또 누르면 새로 띄우지 않고 기존 창을 보여 준다.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| match event {
             // 위젯이 켜져 있으면 본 창은 닫지 않고 숨겨서 위젯이 계속 떠 있게 한다.
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
@@ -565,6 +646,10 @@ pub fn run() {
             toggle_widget,
             widget_pin,
             show_main,
+            app_info,
+            check_update,
+            install_update,
+            open_link,
         ])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못했습니다");
