@@ -179,6 +179,17 @@
     '녹음 조각이 올바르지 않습니다.': ['Invalid audio chunk.', '録音データが正しくありません。', '录音片段无效。'],
     '받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.': ['No OpenAI or Gemini key for transcription. Add one in Settings.', 'OpenAI または Gemini のキーがありません。設定でキーを入力してください。', '没有可用于转写的 OpenAI 或 Gemini 密钥，请在设置中输入。'],
 
+    // ----- 마이크 화자 구분 -----
+    '멈춘 뒤 화자 구분': ['Label speakers after stopping', '停止後に話者を区別', '停止后区分说话人'],
+    '녹음을 멈추면 전체를 한 번 더 받아써서 화자 A, B로 구분합니다. 받아쓰기 요금이 한 번 더 듭니다.': ['When you stop, the whole recording is transcribed once more to label Speaker A, B. Transcription is charged a second time.', '停止すると録音全体をもう一度文字起こしして話者 A、B を区別します。文字起こし料金がもう一度かかります。', '停止后会将整段录音再转写一次以区分说话人 A、B。转写费用会再计一次。'],
+    '화자를 구분하는 중…': ['Labeling speakers…', '話者を区別中…', '正在区分说话人…'],
+    '화자를 구분한 글로 바꿨습니다.': ['Replaced with the speaker-labeled text.', '話者を区別した文章に置き換えました。', '已替换为区分说话人的文本。'],
+    '글을 직접 고쳐서 화자 구분 결과로 바꾸지 않았습니다.': ['You edited the text, so it was not replaced with the speaker-labeled version.', '文章を直接編集したため、話者区別の結果には置き換えませんでした。', '你已手动修改文本，因此未替换为区分说话人的结果。'],
+    '화자를 구분하지 못해 받아쓴 글을 그대로 둡니다.': ["Couldn't label speakers, so the dictated text is kept as is.", '話者を区別できなかったため、文字起こしをそのまま残します。', '无法区分说话人，保留原转写文本。'],
+    '녹음이 올바르지 않습니다.': ['Invalid recording.', '録音データが正しくありません。', '录音无效。'],
+    '녹음이 너무 길어 화자를 구분하지 못했습니다.': ['The recording is too long to label speakers.', '録音が長すぎて話者を区別できませんでした。', '录音过长，无法区分说话人。'],
+    '녹음을 임시로 저장하지 못했습니다.': ["Couldn't save the recording temporarily.", '録音を一時保存できませんでした。', '无法临时保存录音。'],
+
     // ----- 화자 이름 -----
     '화자 이름': ['Speaker names', '話者の名前', '说话人姓名'],
     '목소리로 구분한 화자에 이름을 붙이면 요약과 일감 제안에 한 번에 반영됩니다.': ['Give each speaker a name and it is applied to the summary and the suggested tasks at once.', '声で区別した話者に名前を付けると、要約とタスク候補にまとめて反映されます。', '为按声音区分的说话人填写姓名后，会一次性应用到摘要和任务建议中。'],

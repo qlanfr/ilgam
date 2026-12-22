@@ -45,6 +45,7 @@ if (!window.__TAURI__) (() => {
     check_update: () => ({ version: '9.9.9' }),
     install_update: () => new Promise((res) => { let d = 0; const t = setInterval(() => { d += 25; emit('update-progress', { done: d, total: 100 }); if (d >= 100) { clearInterval(t); res(); } }, 400); }),
     open_link: () => {},
+    transcribe_recording: () => new Promise((res) => setTimeout(() => res('화자 A: (미리보기) 견적서는 제가 오늘 보낼게요.\n화자 B: (미리보기) 네, 장소는 제가 예약하겠습니다.'), 1500)),
     transcribe_chunk: () => '(미리보기) 받아쓴 문장입니다.',
     start_analysis: ({ input }) => {
       const job_id = 'job-mock';

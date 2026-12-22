@@ -472,6 +472,50 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
     ai::transcribe_wav(&http, &cfg, bytes).await
 }
 
+/// 임시 파일을 범위를 벗어날 때 지운다.
+struct TempFile(std::path::PathBuf);
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// 마이크로 녹음한 전체 녹음(base64)을 화자를 구분해 다시 받아 적는다. 녹음을 멈춘 뒤 한 번 부른다.
+#[tauri::command]
+async fn transcribe_recording(state: State<'_, AppState>, audio: String, mime: String) -> Result<String, String> {
+    use base64::Engine;
+    let bad = || "녹음이 올바르지 않습니다.".to_string();
+    // 원본 48MB(base64로 64MB)까지 받는다. 32kbps 녹음으로 3시간쯤이다.
+    if audio.len() > 64 * 1024 * 1024 {
+        return Err("녹음이 너무 길어 화자를 구분하지 못했습니다.".into());
+    }
+    let ext = if mime.contains("webm") {
+        "webm"
+    } else if mime.contains("mp4") {
+        "m4a"
+    } else if mime.contains("ogg") {
+        "ogg"
+    } else {
+        return Err(bad());
+    };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(audio.as_bytes()).map_err(|_| bad())?;
+    if bytes.len() < 1000 {
+        return Err(bad());
+    }
+    let (cfg, diarize) = {
+        let s = load_settings(&conn(&state));
+        let cfg = pick_transcriber(&s)
+            .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
+        (cfg, s.openai_diarize_model)
+    };
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let file = TempFile(std::env::temp_dir().join(format!("ilgam-rec-{}-{stamp}.{ext}", std::process::id())));
+    std::fs::write(&file.0, &bytes).map_err(|_| "녹음을 임시로 저장하지 못했습니다.".to_string())?;
+    drop(bytes);
+    let http = state.http.clone();
+    ai::transcribe(&http, &cfg, &file.0, &diarize).await
+}
+
 /// 이번 분석에 쓸 AI와 받아쓰기 엔진을 정한다. 키가 없으면 여기서 바로 알려 준다.
 fn resolve(c: &Connection, provider: Option<&str>) -> Result<job::Resolved, String> {
     let s = load_settings(c);
@@ -713,6 +757,7 @@ pub fn run() {
             scan_paths,
             start_analysis,
             transcribe_chunk,
+            transcribe_recording,
             cancel_analysis,
             widget_is_open,
             toggle_widget,

@@ -396,7 +396,7 @@ async function pick(directory) {
 async function startJob() {
   const ib = state.inbox;
   if (ib.job) return;
-  if (rec.on) await stopRec(); // 마지막 조각까지 받아 적은 뒤 시작한다
+  await (rec.on ? stopRec() : rec.finishing); // 마지막 조각과 화자 구분까지 끝난 뒤 시작한다
   if (!ib.text.trim() && !(ib.scan && ib.scan.total > 0)) return;
   ib.job = { id: null, stage: 'read', done: 0, total: 0, message: tr('준비 중') };
   render();
@@ -409,7 +409,11 @@ async function startJob() {
 // ---------- 마이크 받아쓰기 ----------
 // 마이크 소리를 10초쯤씩 끊어 16kHz 모노 WAV로 바꾼 뒤 받아쓰기 AI에 보낸다. 조용한 조각은 보내지 않는다.
 const CHUNK_MS = 10000;
-const rec = { on: false, stream: null, recorder: null, timer: null, tick: null, started: 0, queue: Promise.resolve(), ctx: null, failed: false };
+// 멈춘 뒤에는 전체 녹음을 한 번 더 보내 화자가 구분된 글로 바꾼다(조각끼리는 누가 누구인지 이어지지 않아서).
+const rec = { on: false, stream: null, recorder: null, timer: null, tick: null, started: 0, queue: Promise.resolve(), ctx: null, failed: false,
+  full: null, fullParts: [], before: '', live: [], diarizing: false, finishing: Promise.resolve(),
+  speakers: localStorage.getItem('recSpeakers') !== '0' };
+const joinText = (base, add) => (base.trim() ? base.replace(/\s+$/, '') + '\n' + add : add);
 function recClock() {
   const s = Math.floor((Date.now() - rec.started) / 1000);
   return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
@@ -418,7 +422,8 @@ function appendTranscript(text) {
   const add = (text || '').trim();
   if (!add) return;
   const ib = state.inbox;
-  ib.text = ib.text.trim() ? ib.text.replace(/\s+$/, '') + '\n' + add : add;
+  ib.text = joinText(ib.text, add);
+  rec.live.push(add);
   const ta = $('inbox-text');
   if (!ta) return;
   ta.value = ib.text;
@@ -475,23 +480,51 @@ async function startRec() {
   catch { return toast(tr('마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.'), true); }
   rec.ctx = rec.ctx || new AudioContext();
   rec.on = true; rec.failed = false; rec.started = Date.now();
+  rec.before = state.inbox.text; rec.live = []; rec.fullParts = [];
+  try {
+    rec.full = new MediaRecorder(rec.stream, { audioBitsPerSecond: 32000 });
+    rec.full.ondataavailable = (e) => { if (e.data.size) rec.fullParts.push(e.data); };
+    rec.full.start(5000);
+  } catch { rec.full = null; }
   startChunk();
   rec.timer = setInterval(() => { const old = rec.recorder; startChunk(); old.stop(); }, CHUNK_MS);
   rec.tick = setInterval(() => { const el = $('rec-clock'); if (el) el.textContent = recClock(); }, 1000);
   render();
 }
-/** 녹음을 멈추고, 마지막 조각까지 받아 적을 때까지 기다린다. */
-async function stopRec() {
-  if (!rec.on) return rec.queue;
+/** 녹음을 멈추고, 마지막 조각까지 받아 적은 뒤 화자 구분까지 끝나기를 기다린다. */
+function stopRec() {
+  if (rec.on) rec.finishing = finishRec();
+  return rec.finishing;
+}
+async function finishRec() {
   rec.on = false;
   clearInterval(rec.timer); clearInterval(rec.tick);
-  const stopped = new Promise((res) => rec.recorder.addEventListener('stop', res, { once: true }));
-  rec.recorder.stop();
-  await stopped;
+  const seconds = (Date.now() - rec.started) / 1000;
+  const ended = (r) => new Promise((res) => { r.addEventListener('stop', res, { once: true }); r.stop(); });
+  const full = rec.full; rec.full = null;
+  await Promise.all([ended(rec.recorder), full && full.state !== 'inactive' && ended(full)]);
   rec.stream.getTracks().forEach((t) => t.stop());
   rec.stream = null;
-  if (!document.querySelector('dialog[open]')) render();
+  const redraw = () => { if (!document.querySelector('dialog[open]')) render(); };
+  redraw();
   await rec.queue;
+  const blob = full && new Blob(rec.fullParts, { type: full.mimeType });
+  rec.fullParts = [];
+  if (!rec.speakers || !blob || !rec.live.length || seconds < 5) return;
+  rec.diarizing = true; redraw();
+  try {
+    const audio = await new Promise((res, rej) => { const fr = new FileReader();
+      fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(blob); });
+    const text = (await invoke('transcribe_recording', { audio, mime: blob.type })).trim();
+    const ib = state.inbox;
+    if (!text.match(SPEAKER_RE)) toast(tr('화자를 구분하지 못해 받아쓴 글을 그대로 둡니다.'));
+    // 그동안 글을 직접 고쳤으면 덮어쓰지 않는다.
+    else if (ib.text !== rec.live.reduce(joinText, rec.before)) toast(tr('글을 직접 고쳐서 화자 구분 결과로 바꾸지 않았습니다.'));
+    else { ib.text = joinText(rec.before, text); toast(tr('화자를 구분한 글로 바꿨습니다.')); }
+  } catch (e) {
+    toast(typeof e === 'string' ? trMsg(e) : tr('화자를 구분하지 못해 받아쓴 글을 그대로 둡니다.'), true);
+  }
+  rec.diarizing = false; redraw();
 }
 
 function buildReview(doc, failed) {
@@ -532,10 +565,14 @@ function viewInbox() {
           oninput: (e) => { ib.text = e.target.value; sync(); } }),
         h('div', { class: 'row between' },
           h('div', { class: 'row' },
-            h('button', { class: 'btn' + (rec.on ? ' danger' : ''), type: 'button', disabled: !canRec, 'aria-pressed': String(rec.on),
+            h('button', { class: 'btn' + (rec.on ? ' danger' : ''), type: 'button', disabled: !canRec || rec.diarizing, 'aria-pressed': String(rec.on),
               onclick: () => (rec.on ? stopRec() : startRec()) }, rec.on ? tr('받아쓰기 멈추기') : tr('마이크로 받아쓰기')),
             rec.on && h('span', { class: 'rec-live', role: 'status' }, h('i', { class: 'rec-dot', 'aria-hidden': 'true' }),
-              h('span', {}, tr('녹음 중')), h('span', { id: 'rec-clock' }, recClock()))),
+              h('span', {}, tr('녹음 중')), h('span', { id: 'rec-clock' }, recClock())),
+            rec.diarizing && h('span', { class: 'rec-live', role: 'status' }, tr('화자를 구분하는 중…')),
+            canRec && !rec.diarizing && h('label', { class: 'check', title: tr('녹음을 멈추면 전체를 한 번 더 받아써서 화자 A, B로 구분합니다. 받아쓰기 요금이 한 번 더 듭니다.') },
+              h('input', { type: 'checkbox', checked: rec.speakers, onchange: (e) => { rec.speakers = e.target.checked; localStorage.setItem('recSpeakers', rec.speakers ? '1' : '0'); } }),
+              h('span', {}, tr('멈춘 뒤 화자 구분')))),
           h('span', { class: 'hint' }, rec.on ? tr('말한 내용이 10초쯤 뒤에 위 칸에 올라옵니다.')
             : canRec ? tr('회의나 통화 내용을 말하는 대로 글로 받아 적습니다.') : tr('마이크 받아쓰기는 OpenAI 또는 Gemini 키가 있어야 합니다.'))),
         h('div', { class: 'drop' },

@@ -256,3 +256,4 @@ body.widget { display: flex; flex-direction: column; height: 100vh; background: 
 .speaker { display: flex; align-items: center; gap: 8px; }
 .speaker > span { flex: none; min-width: 64px; font-weight: 600; }
 .speaker > .input { flex: 1; min-width: 0; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, inherit); cursor: pointer; }
