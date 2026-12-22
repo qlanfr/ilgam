@@ -19,6 +19,36 @@ if (!window.__TAURI__) (() => {
       result: { title: '런칭 준비 주간 회의', summary: '런칭 일정을 1월 둘째 주로 확정했다. 행사 장소는 이번 주 안에 예약하고, 견적서는 오늘까지 거래처에 보내기로 했다.', key_points: ['런칭 일정 확정', '행사 장소 후보 2곳'], decisions: ['런칭은 1월 둘째 주'], tasks: [] } }],
     settings: { provider: 'claude', transcriber: 'openai', claude_model: 'claude-opus-5-5', openai_model: 'gpt-6.3-astra', openai_transcribe_model: 'gpt-transcribe', openai_diarize_model: 'gpt-4o-transcribe-diarize', gemini_model: 'gemini-3.8-flash', has_claude_key: true, has_openai_key: false, has_gemini_key: false },
   };
+  // 스토어 스크린샷용: ?shot=board|calendar|inbox|review|settings (&lang=en이면 예시 데이터도 영어로)
+  const query = new URLSearchParams(location.search);
+  const shot = query.get('shot');
+  if (shot) {
+    db.docs.unshift({ id: 2, kind: 'transcript', title: '런칭 준비 주간 회의 (녹음)', source_label: '파일 1개', provider: 'claude', file_count: 1, failed: [], accepted: false, created_at: '2026-12-21 10:30:00', task_count: 0, project_id: 1,
+      result: { title: '런칭 준비 주간 회의 (녹음)', summary: '런칭 일정을 1월 둘째 주로 확정했다. 화자 A가 오늘까지 견적서를 보내고, 화자 B가 이번 주 안에 행사 장소를 예약하기로 했다.', key_points: ['런칭 일정 확정', '행사 장소 후보 2곳 비교', '상세페이지 시안은 다음 회의에서 검토'], decisions: ['런칭은 1월 둘째 주', '행사 장소는 이번 주 안에 예약'],
+        tasks: [
+          { title: '견적서 최종본 보내기', description: '', assignee: '화자 A', due_date: d(0), due_time: '15:00', priority: 'high', evidence: '화자 A: 견적서는 제가 오늘 세 시까지 보낼게요.' },
+          { title: '런칭 행사 장소 예약', description: '', assignee: '화자 B', due_date: d(3), due_time: null, priority: 'medium', evidence: '화자 B: 장소는 제가 금요일까지 예약하겠습니다.' },
+          { title: '상세페이지 시안 공유', description: '', assignee: '화자 A', due_date: d(6), due_time: null, priority: 'medium', evidence: '화자 A: 시안은 다음 회의 전에 공유할게요.' },
+        ] } });
+    if (query.get('lang') === 'en') {
+      const en = { '런칭 준비 주간 회의 (녹음)': 'Weekly launch sync (recording)', '런칭 준비 주간 회의': 'Weekly launch sync', '신제품 런칭': 'Product launch', '사무실 이전': 'Office move',
+        '견적서 최종본 보내기': 'Send the final quote', '런칭 행사 장소 예약': 'Book the launch venue', '상세페이지 시안 검토': 'Review product page draft', '이사 업체 3곳 비교': 'Compare three movers', '인터넷 이전 신청': 'Transfer the internet line', '세금계산서 발행': 'Issue the tax invoice', '상세페이지 시안 공유': 'Share the product page draft',
+        '김민지': 'Mina Kim', '박준호': 'Jun Park', '파일 1개': '1 file',
+        '런칭 일정을 1월 둘째 주로 확정했다. 화자 A가 오늘까지 견적서를 보내고, 화자 B가 이번 주 안에 행사 장소를 예약하기로 했다.': 'The launch is set for the second week of January. Speaker A will send the quote today, and Speaker B will book the venue this week.',
+        '런칭 일정을 1월 둘째 주로 확정했다. 행사 장소는 이번 주 안에 예약하고, 견적서는 오늘까지 거래처에 보내기로 했다.': 'The launch is set for the second week of January. The venue will be booked this week and the quote goes out today.',
+        '런칭 일정 확정': 'Launch date confirmed', '행사 장소 후보 2곳 비교': 'Two venue options compared', '행사 장소 후보 2곳': 'Two venue options', '상세페이지 시안은 다음 회의에서 검토': 'Product page draft to be reviewed next meeting',
+        '런칭은 1월 둘째 주': 'Launch in the second week of January', '행사 장소는 이번 주 안에 예약': 'Book the venue this week',
+        '화자 A: 견적서는 제가 오늘 세 시까지 보낼게요.': "Speaker A: I'll send the quote by three today.", '화자 B: 장소는 제가 금요일까지 예약하겠습니다.': "Speaker B: I'll book the venue by Friday.", '화자 A: 시안은 다음 회의 전에 공유할게요.': "Speaker A: I'll share the draft before the next meeting.",
+        '화자 A': 'Speaker A', '화자 B': 'Speaker B' };
+      let text = JSON.stringify([db.projects, db.tasks, db.docs]);
+      for (const k of Object.keys(en).sort((a, b) => b.length - a.length)) text = text.split(JSON.stringify(k).slice(1, -1)).join(JSON.stringify(en[k]).slice(1, -1));
+      [db.projects, db.tasks, db.docs] = JSON.parse(text);
+    }
+    window.addEventListener('load', () => setTimeout(() => {
+      if (shot === 'review') { state.inbox.review = buildReview(state.docs.find((x) => !x.accepted), []); state.view = 'inbox'; } else state.view = shot;
+      render();
+    }, 500));
+  }
   const api = {
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),
     save_project: ({ id, name }) => { if (id) { db.projects.find((p) => p.id === id).name = name; return id; } db.projects.push({ id: ++seq, name }); return seq; },
@@ -41,8 +71,8 @@ if (!window.__TAURI__) (() => {
     save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; return db.settings; },
     scan_paths: ({ paths }) => ({ total: paths.length, text: 0, image: paths.length, pdf: 0, audio: 0, skipped: 0, bytes: 0 }),
     cancel_analysis: () => {},
-    app_info: () => ({ version: '0.2.0', updater: true, sponsor: true }),
-    check_update: () => ({ version: '9.9.9' }),
+    app_info: () => ({ version: '0.2.0', updater: !shot, sponsor: !shot }),
+    check_update: () => (shot ? null : { version: '9.9.9' }),
     install_update: () => new Promise((res) => { let d = 0; const t = setInterval(() => { d += 25; emit('update-progress', { done: d, total: 100 }); if (d >= 100) { clearInterval(t); res(); } }, 400); }),
     open_link: () => {},
     transcribe_recording: () => new Promise((res) => setTimeout(() => res('화자 A: (미리보기) 견적서는 제가 오늘 보낼게요.\n화자 B: (미리보기) 네, 장소는 제가 예약하겠습니다.'), 1500)),
