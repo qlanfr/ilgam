@@ -1,0 +1,108 @@
+# 맥 앱스토어 제출용 .pkg를 만든다. 샌드박스를 켜고, 앱 안의 자동 업데이트와 후원 버튼을 뺀 빌드다.
+# 사용법: Actions → "맥 앱스토어 빌드" → Run workflow. "App Store Connect에 올리기"를 켜면 올리기까지 한다.
+#
+# 필요한 저장소 비밀값 (Settings → Secrets and variables → Actions):
+#   APPLE_TEAM_ID                  Apple 개발자 팀 ID (10자)
+#   MAS_APP_CERT_P12               "Apple Distribution" 인증서 .p12를 base64로 바꾼 값
+#   MAS_INSTALLER_CERT_P12         "Mac Installer Distribution" 인증서 .p12를 base64로 바꾼 값
+#   MAS_CERT_PASSWORD              위 두 .p12의 비밀번호
+#   MAS_PROVISION_PROFILE          Mac App Store Connect 프로비저닝 프로파일을 base64로 바꾼 값
+# 올리기까지 하려면 추가로:
+#   APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_KEY_P8   App Store Connect API 키
+#
+# 같은 버전을 두 번 올릴 수 없다. 다시 올리려면 Cargo.toml과 tauri.conf.json의 version을 올린다.
+name: 맥 앱스토어 빌드
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: App Store Connect에 올리기
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: 인증서와 프로파일 준비
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_CERT: ${{ secrets.MAS_APP_CERT_P12 }}
+          INSTALLER_CERT: ${{ secrets.MAS_INSTALLER_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MAS_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.MAS_PROVISION_PROFILE }}
+        run: |
+          set -euo pipefail
+          for name in TEAM_ID APP_CERT INSTALLER_CERT CERT_PASSWORD PROFILE; do
+            if [ -z "${!name}" ]; then echo "::error::저장소 비밀값이 비어 있습니다: $name"; exit 1; fi
+          done
+          sed "s/__TEAM_ID__/$TEAM_ID/g" src-tauri/Entitlements.appstore.plist > src-tauri/Entitlements.appstore.build.plist
+          echo "$PROFILE" | base64 --decode > src-tauri/embedded.provisionprofile
+          KEYCHAIN="$RUNNER_TEMP/mas.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$APP_CERT" | base64 --decode > "$RUNNER_TEMP/app.p12"
+          echo "$INSTALLER_CERT" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          security import "$RUNNER_TEMP/app.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security import "$RUNNER_TEMP/installer.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/app.p12" "$RUNNER_TEMP/installer.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+          identity() { security find-identity -v "$KEYCHAIN" | grep -E "$1" | head -1 | sed -E 's/.*"(.*)".*/\1/'; }
+          APP_ID="$(identity 'Apple Distribution|3rd Party Mac Developer Application')"
+          PKG_ID="$(identity 'Mac Installer Distribution|3rd Party Mac Developer Installer')"
+          if [ -z "$APP_ID" ] || [ -z "$PKG_ID" ]; then echo "::error::앱 서명 인증서나 설치 파일 서명 인증서를 찾지 못했습니다."; exit 1; fi
+          echo "APPLE_SIGNING_IDENTITY=$APP_ID" >> "$GITHUB_ENV"
+          echo "PKG_SIGNING_IDENTITY=$PKG_ID" >> "$GITHUB_ENV"
+      - name: 단위 테스트
+        working-directory: src-tauri
+        run: cargo test --lib --features store,no-sponsor
+      - name: 앱 빌드 (샌드박스, 스토어용)
+        run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app --features store,no-sponsor --config src-tauri/tauri.appstore.conf.json
+      - name: 서명과 권한 확인
+        run: |
+          APP="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP" | tee entitlements.out
+          grep -q 'com.apple.security.app-sandbox' entitlements.out
+          test -f "$APP/Contents/embedded.provisionprofile"
+      - name: 설치 파일(.pkg) 만들기
+        run: xcrun productbuild --sign "$PKG_SIGNING_IDENTITY" --component "$APP" /Applications Ilgam.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ilgam-mac-app-store
+          path: Ilgam.pkg
+          if-no-files-found: error
+      - name: App Store Connect에 올리기
+        if: ${{ inputs.upload }}
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ] || [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::error::App Store Connect API 키 비밀값이 없습니다."; exit 1
+          fi
+          mkdir -p ~/private_keys
+          printf '%s' "$APPLE_API_KEY_P8" > ~/private_keys/AuthKey_"$APPLE_API_KEY_ID".p8
+          xcrun altool --upload-app --type macos --file Ilgam.pkg --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+          rm -f ~/private_keys/AuthKey_"$APPLE_API_KEY_ID".p8

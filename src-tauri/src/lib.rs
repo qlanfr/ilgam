@@ -706,9 +706,13 @@ pub fn run() {
     if std::env::args().any(|a| a == "--mcp") {
         return mcp::serve();
     }
-    tauri::Builder::default()
-        // 이미 켜져 있을 때 아이콘을 또 누르면 새로 띄우지 않고 기존 창을 보여 준다.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+    let mut builder = tauri::Builder::default();
+    // 이미 켜져 있을 때 아이콘을 또 누르면 새로 띄우지 않고 기존 창을 보여 준다.
+    // 맥 앱스토어판은 샌드박스가 이 플러그인의 소켓(/tmp)을 막고, 맥이 앱 중복 실행을 직접 막아 주므로 뺀다.
+    if !(cfg!(feature = "store") && cfg!(target_os = "macos")) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

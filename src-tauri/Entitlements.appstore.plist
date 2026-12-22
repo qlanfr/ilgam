@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 맥 앱스토어판 권한. __TEAM_ID__는 빌드 워크플로가 Apple 팀 ID로 바꾼다. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <key>com.apple.application-identifier</key>
+  <string>__TEAM_ID__.com.formicslab.ilgam</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>__TEAM_ID__</string>
+  <!-- AI 호출(Claude, OpenAI, Gemini) -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- 마이크 받아쓰기 -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <!-- 사용자가 고르거나 끌어다 놓은 파일·폴더 읽기 -->
+  <key>com.apple.security.files.user-selected.read-only</key>
+  <true/>
+</dict>
+</plist>
