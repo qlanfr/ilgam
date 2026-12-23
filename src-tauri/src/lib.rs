@@ -400,11 +400,14 @@ struct AppInfo {
     version: String,
     updater: bool,
     sponsor: bool,
+    /// 이 앱 실행 파일의 경로. Claude 앱 연결 설정에 그대로 넣는다.
+    exe: String,
 }
 
 #[tauri::command]
 fn app_info(app: AppHandle) -> AppInfo {
-    AppInfo { version: app.package_info().version.to_string(), updater: UPDATER_ON, sponsor: !sponsor_url().is_empty() }
+    let exe = std::env::current_exe().ok().and_then(|p| p.to_str().map(|s| s.trim_start_matches(r"\\?\").to_string())).unwrap_or_default();
+    AppInfo { version: app.package_info().version.to_string(), updater: UPDATER_ON, sponsor: !sponsor_url().is_empty(), exe }
 }
 
 #[derive(Serialize)]

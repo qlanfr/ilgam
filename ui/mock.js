@@ -73,7 +73,7 @@ if (!window.__TAURI__) (() => {
     save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; api.get_settings(); return db.settings; },
     scan_paths: ({ paths }) => ({ total: paths.length, text: 0, image: paths.length, pdf: 0, audio: 0, skipped: 0, bytes: 0 }),
     cancel_analysis: () => {},
-    app_info: () => ({ version: '0.2.0', updater: !shot, sponsor: !shot }),
+    app_info: () => ({ version: '0.2.0', updater: !shot, sponsor: !shot, exe: 'C:\\Users\\me\\AppData\\Local\\Ilgam\\ilgam.exe' }),
     check_update: () => (shot ? null : { version: '9.9.9' }),
     install_update: () => new Promise((res) => { let d = 0; const t = setInterval(() => { d += 25; emit('update-progress', { done: d, total: 100 }); if (d >= 100) { clearInterval(t); res(); } }, 400); }),
     open_link: () => {},

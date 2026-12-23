@@ -158,6 +158,33 @@ async function installUpdate() {
   catch { /* call()이 이미 알렸다 */ }
   up.busy = false; renderSide();
 }
+/** Claude 앱 연결(MCP) 안내: 이 컴퓨터의 실행 파일 경로가 들어간 설정과 프롬프트를 복사해 준다. */
+function connectPanel() {
+  const exe = up.app && up.app.exe;
+  if (!exe) return null;
+  const mac = /Mac/i.test(navigator.userAgent);
+  const path = mac ? '~/Library/Application Support/Claude/claude_desktop_config.json' : '%APPDATA%\\Claude\\claude_desktop_config.json';
+  const config = JSON.stringify({ mcpServers: { ilgam: { command: exe, args: ['--mcp'] } } }, null, 2);
+  const setup = `${tr('Claude 데스크톱 앱 설정 파일({path})의 mcpServers에 아래 ilgam 항목을 추가해줘. 기존 내용은 그대로 두고, 고치기 전에 백업 파일을 만들어줘. 끝나면 Claude 앱을 완전히 종료했다가 다시 켜야 한다고 알려줘.', { path })}\n\n${config}`;
+  const copy = (label, text) => h('button', { class: 'btn', type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(text); toast(tr('복사했습니다.')); }
+    catch { toast(tr('복사하지 못했습니다. 아래 내용을 직접 선택해 복사해 주세요.'), true); }
+  } }, label);
+  return h('div', { class: 'panel', style: 'margin-top:16px' },
+    h('h2', {}, tr('Claude 앱에 연결')),
+    h('p', { class: 'hint' }, tr('연결하면 Claude 앱 채팅에서 일감을 조회·추가하고, 넘긴 글을 정리하게 할 수 있습니다. Claude 구독만 있으면 되고 API 키는 필요 없습니다.')),
+    h('ol', { class: 'steps' },
+      h('li', {}, tr('Claude 데스크톱 앱 → 설정 → 개발자 → 설정 편집을 눌러 설정 파일을 엽니다.'), ' ', h('code', {}, path)),
+      h('li', {}, tr('아래 내용을 붙여넣습니다. 이미 다른 연결이 있으면 mcpServers 안에 ilgam 부분만 추가합니다.')),
+      h('li', {}, tr('Claude 앱을 완전히 종료했다가 다시 켭니다.'))),
+    h('pre', { class: 'code', tabindex: '0', 'aria-label': tr('연결 설정') }, config),
+    h('div', { class: 'row' },
+      copy(tr('설정 내용 복사'), config),
+      copy(tr('Claude Code 명령 복사'), `claude mcp add ilgam -- "${exe}" --mcp`),
+      copy(tr('설정 요청 프롬프트 복사'), setup),
+      copy(tr('사용 예시 프롬프트 복사'), NOTE_PROMPT())),
+    h('p', { class: 'hint' }, tr('설정 요청 프롬프트는 파일을 고칠 수 있는 Claude(Claude Code, Cowork)에 붙여넣으면 대신 설정해 줍니다. 일반 채팅은 설정 파일을 고칠 수 없습니다.')));
+}
 function aboutPanel() {
   const a = up.app;
   const checkBtn = h('button', { class: 'btn', type: 'button', onclick: async () => {
@@ -869,7 +896,7 @@ function viewSettings() {
       toast(tr('설정을 저장했습니다.')); render();
     } catch { saveBtn.disabled = false; }
   });
-  return [h('div', { class: 'head' }, h('h1', {}, tr('설정'))), form, aboutPanel()];
+  return [h('div', { class: 'head' }, h('h1', {}, tr('설정'))), form, connectPanel(), aboutPanel()];
 }
 
 // ---------- 그리기 ----------
