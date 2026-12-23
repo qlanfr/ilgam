@@ -3,6 +3,7 @@ mod db;
 mod ingest;
 mod job;
 mod mcp;
+mod stt;
 
 use ai::AiConfig;
 use db::TaskInput;
@@ -18,6 +19,12 @@ pub struct AppState {
     pub db: Mutex<Connection>,
     pub http: reqwest::Client,
     pub job: Mutex<Option<(String, Arc<AtomicBool>)>>,
+    /// 이 컴퓨터에서 받아쓰는 모델 파일을 두는 폴더
+    pub models_dir: std::path::PathBuf,
+    /// 불러 둔 받아쓰기 모델 (모델 id, 컨텍스트). 한 번 불러오면 다음 조각부터 바로 쓴다.
+    pub whisper: Mutex<Option<(String, Arc<whisper_rs::WhisperContext>)>>,
+    /// 내려받는 중인 모델 (모델 id, 취소 깃발)
+    pub model_dl: Mutex<Option<(String, Arc<AtomicBool>)>>,
 }
 
 const DB_ERROR: &str = "데이터를 저장하거나 불러오는 중 오류가 발생했습니다.";
@@ -259,6 +266,12 @@ pub struct Settings {
     pub has_openai_key: bool,
     #[serde(default)]
     pub has_gemini_key: bool,
+    /// 이 컴퓨터에서 받아쓸 때 쓸 모델(small, turbo)
+    #[serde(default)]
+    pub local_model: String,
+    /// 고른 모델을 이미 내려받았는지
+    #[serde(default)]
+    pub has_local_model: bool,
 }
 
 pub const LANGS: [&str; 4] = ["ko", "en", "ja", "zh"];
@@ -278,12 +291,21 @@ fn load_settings(c: &Connection) -> Settings {
         has_claude_key: key_get("claude").is_some(),
         has_openai_key: key_get("openai").is_some(),
         has_gemini_key: key_get("gemini").is_some(),
+        local_model: db::get_setting(c, "local_model").filter(|m| stt::model(m).is_some()).unwrap_or_else(|| "small".to_string()),
+        has_local_model: false,
     }
+}
+
+/// 설정에 "고른 모델을 받아 두었는지"까지 채워 화면에 돌려준다.
+fn settings_view(c: &Connection, models_dir: &std::path::Path) -> Settings {
+    let mut s = load_settings(c);
+    s.has_local_model = stt::model(&s.local_model).is_some_and(|m| stt::ready(models_dir, m));
+    s
 }
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
-    Ok(load_settings(&conn(&state)))
+    Ok(settings_view(&conn(&state), &state.models_dir))
 }
 
 /// 키 값: 생략(null)이면 그대로 두고, 빈 문자열이면 지우고, 값이 있으면 바꾼다.
@@ -305,8 +327,8 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
     if !ai::PROVIDERS.contains(&settings.provider.as_str()) {
         return Err("기본 AI 값이 올바르지 않습니다.".into());
     }
-    if !["openai", "gemini"].contains(&settings.transcriber.as_str()) {
-        return Err("음성 받아쓰기는 OpenAI 또는 Gemini만 고를 수 있습니다.".into());
+    if !["openai", "gemini", "local"].contains(&settings.transcriber.as_str()) || stt::model(&settings.local_model).is_none() {
+        return Err("받아쓰기 설정 값이 올바르지 않습니다.".into());
     }
     let models = [
         ("claude_model", &settings.claude_model),
@@ -332,6 +354,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
     let c = conn(&state);
     db::set_setting(&c, "provider", &settings.provider).map_err(db_err)?;
     db::set_setting(&c, "transcriber", &settings.transcriber).map_err(db_err)?;
+    db::set_setting(&c, "local_model", &settings.local_model).map_err(db_err)?;
     for (k, m) in models {
         db::set_setting(&c, k, m.trim()).map_err(db_err)?;
     }
@@ -339,7 +362,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
         db::set_setting(&c, "lang", &settings.lang).map_err(db_err)?;
         let _ = app.emit("lang-changed", &settings.lang);
     }
-    Ok(load_settings(&c))
+    Ok(settings_view(&c, &state.models_dir))
 }
 
 /// 화면 언어만 바꾼다(첫 실행 때 OS 언어를 기록하는 데도 쓴다).
@@ -449,8 +472,48 @@ fn pick_transcriber(s: &Settings) -> Option<AiConfig> {
             key,
         })
     };
-    let other = if s.transcriber == "openai" { "gemini" } else { "openai" };
-    make(&s.transcriber).or_else(|| make(other))
+    let (first, second) = if s.transcriber == "gemini" { ("gemini", "openai") } else { ("openai", "gemini") };
+    make(first).or_else(|| make(second))
+}
+
+enum SttEngine {
+    Cloud(AiConfig),
+    Local(&'static stt::Model),
+}
+
+const NO_ENGINE: &str = "받아쓰기를 쓰려면 설정에서 이 컴퓨터용 받아쓰기 모델을 받거나 OpenAI 또는 Gemini 키를 입력해 주세요.";
+
+/// 마이크 받아쓰기 엔진: 설정에서 "이 컴퓨터"를 골랐고 모델이 있으면 그것을, 아니면 키가 있는 AI를, 그것도 없으면 받아 둔 모델을 쓴다.
+fn pick_engine(s: &Settings, models_dir: &std::path::Path) -> Option<SttEngine> {
+    let local = stt::model(&s.local_model).filter(|m| stt::ready(models_dir, m));
+    if s.transcriber == "local" {
+        if let Some(m) = local {
+            return Some(SttEngine::Local(m));
+        }
+    }
+    pick_transcriber(s).map(SttEngine::Cloud).or(local.map(SttEngine::Local))
+}
+
+/// 이 컴퓨터에서 받아쓴다. 모델을 처음 불러올 때는 몇 초 걸린다.
+async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, wav: Vec<u8>, lang: String) -> Result<String, String> {
+    let samples = stt::wav_samples(&wav).ok_or_else(|| "녹음 조각이 올바르지 않습니다.".to_string())?;
+    let cached = {
+        let guard = state.whisper.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().filter(|(id, _)| id == m.id).map(|(_, ctx)| ctx.clone())
+    };
+    let dir = state.models_dir.clone();
+    let (ctx, text) = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = match cached {
+            Some(ctx) => ctx,
+            None => Arc::new(stt::load(&dir, m)?),
+        };
+        let text = stt::transcribe(&ctx, samples, &lang)?;
+        Ok::<_, String>((ctx, text))
+    })
+    .await
+    .map_err(|_| "이 컴퓨터에서 받아쓰지 못했습니다.".to_string())??;
+    *state.whisper.lock().unwrap_or_else(|e| e.into_inner()) = Some((m.id.to_string(), ctx));
+    Ok(text)
 }
 
 /// 마이크로 녹음한 짧은 조각(16kHz 모노 WAV, base64)을 글로 받아 적는다.
@@ -466,10 +529,160 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(bad());
     }
-    let cfg = pick_transcriber(&load_settings(&conn(&state)))
-        .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
-    let http = state.http.clone();
-    ai::transcribe_wav(&http, &cfg, bytes).await
+    let s = load_settings(&conn(&state));
+    match pick_engine(&s, &state.models_dir).ok_or_else(|| NO_ENGINE.to_string())? {
+        SttEngine::Cloud(cfg) => {
+            let http = state.http.clone();
+            ai::transcribe_wav(&http, &cfg, bytes).await
+        }
+        SttEngine::Local(m) => {
+            let lang = if s.lang.is_empty() { "ko".to_string() } else { s.lang.clone() };
+            transcribe_local(&state, m, bytes, lang).await
+        }
+    }
+}
+
+// ---------- 이 컴퓨터용 받아쓰기 모델 ----------
+
+#[derive(Serialize)]
+struct LocalModel {
+    id: &'static str,
+    size: u64,
+    ready: bool,
+    downloading: bool,
+}
+
+#[tauri::command]
+fn local_models(state: State<'_, AppState>) -> Vec<LocalModel> {
+    let busy = state.model_dl.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(id, _)| id.clone());
+    stt::MODELS
+        .iter()
+        .map(|m| LocalModel { id: m.id, size: m.size, ready: stt::ready(&state.models_dir, m), downloading: busy.as_deref() == Some(m.id) })
+        .collect()
+}
+
+const DL_CANCELLED: &str = "모델 받기를 취소했습니다.";
+
+async fn fetch_model(app: &AppHandle, dir: &std::path::Path, m: &'static stt::Model, cancel: &AtomicBool) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let net = |_| "모델을 내려받지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.".to_string();
+    let disk = |_| "모델 파일을 저장하지 못했습니다. 디스크 공간을 확인해 주세요.".to_string();
+    std::fs::create_dir_all(dir).map_err(disk)?;
+    // 수백 MB라 전체 시간 제한은 두지 않고, 연결과 무응답만 제한한다.
+    let http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(net)?;
+    let mut res = http.get(stt::url(m)).send().await.map_err(net)?;
+    if !res.status().is_success() {
+        return Err(format!("모델을 내려받지 못했습니다. (HTTP {})", res.status().as_u16()));
+    }
+    let part = TempFile(dir.join(format!("{}.part", m.file)));
+    let mut file = std::fs::File::create(&part.0).map_err(disk)?;
+    let mut hash = Sha256::new();
+    let (mut done, mut told) = (0u64, 0u64);
+    while let Some(chunk) = res.chunk().await.map_err(net)? {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(DL_CANCELLED.into());
+        }
+        done += chunk.len() as u64;
+        if done > m.size {
+            break;
+        }
+        hash.update(&chunk);
+        file.write_all(&chunk).map_err(disk)?;
+        if done - told >= 2 * 1024 * 1024 {
+            told = done;
+            let _ = app.emit("model-progress", json!({"id": m.id, "done": done, "total": m.size}));
+        }
+    }
+    file.flush().map_err(disk)?;
+    drop(file);
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if done != m.size || digest != m.sha256 {
+        return Err("내려받은 모델 파일이 올바르지 않습니다. 다시 시도해 주세요.".into());
+    }
+    std::fs::rename(&part.0, stt::path(dir, m)).map_err(disk)
+}
+
+/// 받아쓰기 모델을 내려받는다. 진행 상황은 model-progress 이벤트로 알린다.
+#[tauri::command]
+async fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let m = stt::model(&id).ok_or_else(|| "받아쓰기 설정 값이 올바르지 않습니다.".to_string())?;
+    if stt::ready(&state.models_dir, m) {
+        return Ok(());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut busy = state.model_dl.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.is_some() {
+            return Err("이미 모델을 받는 중입니다.".into());
+        }
+        *busy = Some((m.id.to_string(), cancel.clone()));
+    }
+    let out = fetch_model(&app, &state.models_dir, m, &cancel).await;
+    *state.model_dl.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    out
+}
+
+#[tauri::command]
+fn cancel_model_download(state: State<'_, AppState>) {
+    if let Some((_, cancel)) = state.model_dl.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn delete_model(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let m = stt::model(&id).ok_or_else(|| "받아쓰기 설정 값이 올바르지 않습니다.".to_string())?;
+    {
+        let mut loaded = state.whisper.lock().unwrap_or_else(|e| e.into_inner());
+        if loaded.as_ref().is_some_and(|(loaded_id, _)| loaded_id == m.id) {
+            *loaded = None;
+        }
+    }
+    match std::fs::remove_file(stt::path(&state.models_dir, m)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("모델 파일을 지우지 못했습니다. 받아쓰기를 멈춘 뒤 다시 시도해 주세요.".into()),
+    }
+}
+
+// ---------- Claude 앱에 넘길 글 ----------
+
+/// 붙여넣었거나 받아쓴 글을 Claude 앱이 가져가 정리하도록 맡겨 둔다.
+#[tauri::command]
+fn save_note(state: State<'_, AppState>, kind: String, text: String, project: Option<i64>) -> Result<i64, String> {
+    let text = text.trim();
+    if !["auto", "chat", "transcript"].contains(&kind.as_str()) {
+        return Err("자료 종류 값이 올바르지 않습니다.".into());
+    }
+    if text.is_empty() {
+        return Err("넘길 글이 없습니다.".into());
+    }
+    if text.len() > 4 * 1024 * 1024 {
+        return Err("글이 너무 깁니다. 나눠서 넘겨 주세요.".into());
+    }
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut title: String = first.chars().take(60).collect();
+    if first.chars().count() > 60 {
+        title.push('…');
+    }
+    let c = conn(&state);
+    let project = project.filter(|id| db::project_exists(&c, *id));
+    db::insert_note(&c, &kind, &title, text, project).map_err(db_err)
+}
+
+#[tauri::command]
+fn list_notes(state: State<'_, AppState>) -> Result<Vec<db::Note>, String> {
+    db::list_notes(&conn(&state)).map_err(db_err)
+}
+
+#[tauri::command]
+fn delete_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    db::delete_note(&conn(&state), id).map(|_| ()).map_err(db_err)
 }
 
 /// 임시 파일을 범위를 벗어날 때 지운다.
@@ -737,7 +950,14 @@ pub fn run() {
                 .connect_timeout(Duration::from_secs(20))
                 .timeout(Duration::from_secs(600))
                 .build()?;
-            app.manage(AppState { db: Mutex::new(db), http, job: Mutex::new(None) });
+            app.manage(AppState {
+                db: Mutex::new(db),
+                http,
+                job: Mutex::new(None),
+                models_dir: dir.join("models"),
+                whisper: Mutex::new(None),
+                model_dl: Mutex::new(None),
+            });
             if setting(app.handle(), "widget_open").as_deref() == Some("1") {
                 let _ = open_widget(app.handle());
             }
@@ -762,6 +982,13 @@ pub fn run() {
             start_analysis,
             transcribe_chunk,
             transcribe_recording,
+            local_models,
+            download_model,
+            cancel_model_download,
+            delete_model,
+            save_note,
+            list_notes,
+            delete_note,
             cancel_analysis,
             widget_is_open,
             toggle_widget,

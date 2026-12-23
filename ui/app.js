@@ -22,6 +22,8 @@ const state = {
   widgetOn: false,
   project: 'all', // 'all' | 'none' | 프로젝트 id
   projects: [], tasks: [], docs: [], settings: null,
+  notes: [], // Claude 앱에 넘겨 둔 글
+  models: [], dl: null, // 이 컴퓨터용 받아쓰기 모델과 내려받기 진행 상황
   filter: { q: '', assignee: '' },
   cal: { y: now.getFullYear(), m: now.getMonth(), expand: null },
   inbox: { kind: 'auto', text: '', paths: [], scan: null, provider: null, project: null, job: null, review: null },
@@ -102,8 +104,8 @@ function dueInfo(t) {
 
 // ---------- 데이터 ----------
 async function loadAll() {
-  [state.projects, state.tasks, state.docs, state.settings] = await Promise.all([
-    call('list_projects'), call('list_tasks'), call('list_docs'), call('get_settings'),
+  [state.projects, state.tasks, state.docs, state.settings, state.notes, state.models] = await Promise.all([
+    call('list_projects'), call('list_tasks'), call('list_docs'), call('get_settings'), call('list_notes'), call('local_models'),
   ]);
   if (typeof state.project === 'number' && !state.projects.some((p) => p.id === state.project)) state.project = 'all';
 }
@@ -413,6 +415,11 @@ const CHUNK_MS = 10000;
 const rec = { on: false, stream: null, recorder: null, timer: null, tick: null, started: 0, queue: Promise.resolve(), ctx: null, failed: false,
   full: null, fullParts: [], before: '', live: [], diarizing: false, finishing: Promise.resolve(),
   speakers: localStorage.getItem('recSpeakers') !== '0' };
+/** 지금 마이크 받아쓰기가 이 컴퓨터 안에서 도는지(백엔드의 pick_engine과 같은 규칙) */
+function recLocal() {
+  const s = state.settings;
+  return s.has_local_model && (s.transcriber === 'local' || !(s.has_openai_key || s.has_gemini_key));
+}
 const joinText = (base, add) => (base.trim() ? base.replace(/\s+$/, '') + '\n' + add : add);
 function recClock() {
   const s = Math.floor((Date.now() - rec.started) / 1000);
@@ -510,7 +517,7 @@ async function finishRec() {
   await rec.queue;
   const blob = full && new Blob(rec.fullParts, { type: full.mimeType });
   rec.fullParts = [];
-  if (!rec.speakers || !blob || !rec.live.length || seconds < 5) return;
+  if (recLocal() || !rec.speakers || !blob || !rec.live.length || seconds < 5) return;
   rec.diarizing = true; redraw();
   try {
     const audio = await new Promise((res, rej) => { const fr = new FileReader();
@@ -536,15 +543,14 @@ function viewInbox() {
   if (ib.job) return viewJob();
   if (ib.project === null) ib.project = scopeProjectId();
   const provider = inboxProvider();
-  if (!provider) {
-    return [head(tr('AI 정리')), h('div', { class: 'callout' },
-      h('span', {}, tr('AI를 쓰려면 Claude, OpenAI, Gemini 중 하나의 API 키가 필요합니다.')),
-      h('button', { class: 'btn', type: 'button', onclick: () => go('settings') }, tr('설정에서 키 입력')))];
-  }
   const sc = ib.scan;
-  const canRec = state.settings.has_openai_key || state.settings.has_gemini_key;
-  const startBtn = h('button', { class: 'btn primary', type: 'button', onclick: startJob }, tr('요약하고 일감 뽑기'));
-  const sync = () => { startBtn.disabled = !ib.text.trim() && !(sc && sc.total > 0); };
+  const local = recLocal();
+  const canRec = state.settings.has_openai_key || state.settings.has_gemini_key || local;
+  const startBtn = provider && h('button', { class: 'btn primary', type: 'button', onclick: startJob }, tr('요약하고 일감 뽑기'));
+  // API 키가 없으면 Claude 앱에 넘기는 것이 주된 길이다.
+  const noteBtn = h('button', { class: 'btn' + (provider ? '' : ' primary'), type: 'button', onclick: sendNote,
+    title: tr('글을 일감에 맡겨 두면 Claude 앱이 가져가 요약하고 일감으로 등록합니다. API 키가 필요 없습니다.') }, tr('Claude 앱으로 넘기기'));
+  const sync = () => { if (startBtn) startBtn.disabled = !ib.text.trim() && !(sc && sc.total > 0); noteBtn.disabled = !ib.text.trim(); };
   sync();
   const fileLine = !ib.paths.length ? tr('메신저 내보내기 파일, 캡처 이미지, 녹음, PDF, 문서를 개수 제한 없이 넣을 수 있습니다. 폴더째 넣어도 됩니다.')
     : !sc ? tr('파일을 세는 중…')
@@ -570,12 +576,15 @@ function viewInbox() {
             rec.on && h('span', { class: 'rec-live', role: 'status' }, h('i', { class: 'rec-dot', 'aria-hidden': 'true' }),
               h('span', {}, tr('녹음 중')), h('span', { id: 'rec-clock' }, recClock())),
             rec.diarizing && h('span', { class: 'rec-live', role: 'status' }, tr('화자를 구분하는 중…')),
-            canRec && !rec.diarizing && h('label', { class: 'check', title: tr('녹음을 멈추면 전체를 한 번 더 받아써서 화자 A, B로 구분합니다. 받아쓰기 요금이 한 번 더 듭니다.') },
+            canRec && !local && !rec.diarizing && h('label', { class: 'check', title: tr('녹음을 멈추면 전체를 한 번 더 받아써서 화자 A, B로 구분합니다. 받아쓰기 요금이 한 번 더 듭니다.') },
               h('input', { type: 'checkbox', checked: rec.speakers, onchange: (e) => { rec.speakers = e.target.checked; localStorage.setItem('recSpeakers', rec.speakers ? '1' : '0'); } }),
               h('span', {}, tr('멈춘 뒤 화자 구분')))),
           h('span', { class: 'hint' }, rec.on ? tr('말한 내용이 10초쯤 뒤에 위 칸에 올라옵니다.')
-            : canRec ? tr('회의나 통화 내용을 말하는 대로 글로 받아 적습니다.') : tr('마이크 받아쓰기는 OpenAI 또는 Gemini 키가 있어야 합니다.'))),
-        h('div', { class: 'drop' },
+            : local ? tr('이 컴퓨터 안에서 받아 적습니다. 소리가 밖으로 나가지 않습니다.')
+            : canRec ? tr('회의나 통화 내용을 말하는 대로 글로 받아 적습니다.')
+            : [tr('마이크 받아쓰기를 쓰려면 받아쓰기 모델이나 API 키가 필요합니다.'), ' ',
+                h('button', { class: 'link', type: 'button', onclick: () => go('settings') }, tr('설정 열기'))])),
+        provider && h('div', { class: 'drop' },
           h('div', {}, h('strong', {}, ib.paths.length ? fileLine : tr('파일·폴더를 창에 끌어다 놓기')),
             !ib.paths.length && h('div', { class: 'hint' }, fileLine),
             sc && sc.audio > 0 && !(state.settings.has_openai_key || state.settings.has_gemini_key)
@@ -588,10 +597,39 @@ function viewInbox() {
           h('div', { class: 'row' },
             field(tr('등록할 프로젝트'), select(projectOptions(), ib.project == null ? '' : ib.project,
               { style: 'width:180px', onchange: (e) => { ib.project = e.target.value ? Number(e.target.value) : undefined; } })),
-            field(tr('사용할 AI'), select(keyed().map((p) => [p, PROVIDER[p]]), provider,
+            provider && field(tr('사용할 AI'), select(keyed().map((p) => [p, PROVIDER[p]]), provider,
               { style: 'width:140px', onchange: (e) => { ib.provider = e.target.value; } }))),
-          startBtn))),
+          h('div', { class: 'row' }, noteBtn, startBtn)),
+        !provider && h('p', { class: 'hint' }, tr('API 키 없이 쓰는 중입니다. 글을 넘기면 Claude 앱이 요약하고 일감으로 등록합니다. 앱 안에서 바로 정리하거나 파일을 읽히려면 API 키가 필요합니다.'), ' ',
+          h('button', { class: 'link', type: 'button', onclick: () => go('settings') }, tr('설정 열기')))),
+      notesPanel()),
   ];
+}
+const NOTE_PROMPT = () => tr('일감에 넘긴 글을 정리하고 할 일을 등록해줘');
+/** Claude 앱에 넘겨 두고 아직 정리되지 않은 글 */
+function notesPanel() {
+  if (!state.notes.length) return null;
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row between' }, h('h2', {}, tr('Claude 앱에 넘긴 글 {n}개', { n: state.notes.length })),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try { await navigator.clipboard.writeText(NOTE_PROMPT()); toast(tr('요청 문장을 복사했습니다. Claude 앱에 붙여넣으세요.')); }
+        catch { toast(NOTE_PROMPT()); }
+      } }, tr('요청 문장 복사'))),
+    h('p', { class: 'hint' }, tr('Claude 앱에서 "{q}"라고 하면 가져가서 정리합니다. 정리가 끝난 글은 여기서 사라지고 요약이 정리 기록에 생깁니다.', { q: NOTE_PROMPT() })),
+    h('ul', { class: 'notes' }, state.notes.map((n) => h('li', {},
+      h('div', { class: 'note-text' }, h('strong', {}, n.title),
+        h('span', { class: 'hint' }, `${n.created_at.slice(0, 16)} · ${tr('{n}자', { n: num(n.chars) })}`)),
+      confirmButton(tr('삭제'), tr('정말 삭제'), async () => { await call('delete_note', { id: n.id }); state.notes = await call('list_notes'); render(); })))));
+}
+async function sendNote() {
+  const ib = state.inbox;
+  await stopRec();
+  if (!ib.text.trim()) return;
+  await call('save_note', { kind: ib.kind, text: ib.text, project: typeof ib.project === 'number' ? ib.project : null });
+  ib.text = '';
+  state.notes = await call('list_notes');
+  toast(tr('Claude 앱으로 넘겼습니다. Claude에서 정리를 요청하세요.'));
+  render();
 }
 function viewJob() {
   const j = state.inbox.job;
@@ -739,6 +777,8 @@ function viewDocs() {
 }
 
 // ---------- 설정 ----------
+const MODEL_OPTIONS = () => [['small', tr('기본 · 약 190MB')], ['turbo', tr('고품질 · 약 570MB (느린 PC에서는 글이 늦게 올라옵니다)')]];
+let drawModel = () => {};
 function viewSettings() {
   const s = state.settings;
   const keyInput = (p) => h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false',
@@ -746,7 +786,8 @@ function viewSettings() {
   const f = {
     lang: select(I18N.LANGS, I18N.lang),
     provider: select(Object.entries(PROVIDER), s.provider),
-    transcriber: select([['openai', 'OpenAI'], ['gemini', 'Gemini']], s.transcriber),
+    transcriber: select([['openai', 'OpenAI'], ['gemini', 'Gemini'], ['local', tr('이 컴퓨터 (API 키 없이)')]], s.transcriber),
+    local_model: select(MODEL_OPTIONS(), s.local_model || 'small', { onchange: () => drawModel() }),
     claude_key: keyInput('claude'), openai_key: keyInput('openai'), gemini_key: keyInput('gemini'),
     claude_model: h('input', { class: 'input', value: s.claude_model }),
     openai_model: h('input', { class: 'input', value: s.openai_model }),
@@ -755,6 +796,41 @@ function viewSettings() {
     gemini_model: h('input', { class: 'input', value: s.gemini_model }),
   };
   const saveBtn = h('button', { class: 'btn primary', type: 'submit' }, tr('설정 저장'));
+  // 모델 상태 칸만 따로 다시 그린다. 폼 전체를 다시 그리면 입력하던 API 키가 지워지기 때문이다.
+  const modelBox = h('div', { class: 'field', id: 'model-box' });
+  drawModel = () => {
+    const id = f.local_model.value, m = state.models.find((x) => x.id === id) || { ready: false };
+    const dl = state.dl;
+    const start = async () => {
+      state.dl = { id, done: 0, total: (state.models.find((x) => x.id === id) || {}).size || 0 };
+      drawModel();
+      try {
+        await call('download_model', { id });
+        // 받은 모델을 바로 쓰도록 저장한다. 다른 받아쓰기 수단이 없으면 엔진도 이 컴퓨터로 바꾼다.
+        const cur = state.settings, cloud = cur.has_openai_key || cur.has_gemini_key;
+        state.settings = await call('save_settings', { keys: {}, settings: { ...cur, lang: I18N.lang, local_model: id, transcriber: cloud ? cur.transcriber : 'local' } });
+        f.transcriber.value = state.settings.transcriber;
+        toast(tr('받아쓰기 모델을 받았습니다.'));
+      } catch { /* call()이 이미 알렸다 */ }
+      state.dl = null;
+      state.models = await call('local_models');
+      drawModel();
+    };
+    const pct = dl && dl.total ? Math.floor((dl.done / dl.total) * 100) : 0;
+    modelBox.replaceChildren(h('span', {}, tr('상태')),
+      dl ? h('div', { class: 'row' },
+          h('progress', { max: '100', value: String(dl.id === id ? pct : 0), 'aria-label': tr('모델 받는 중') }),
+          h('span', { class: 'hint', role: 'status' }, dl.id === id ? tr('받는 중 {p}% · {a} / {b}MB', { p: pct, a: Math.round(dl.done / 1e6), b: Math.round(dl.total / 1e6) }) : tr('다른 모델을 받는 중입니다.')),
+          h('button', { class: 'btn', type: 'button', onclick: () => invoke('cancel_model_download') }, tr('취소')))
+        : m.ready ? h('div', { class: 'row' },
+          h('span', { class: 'tag', style: 'background:var(--ok-soft);color:var(--ok)' }, tr('받아 둠')),
+          confirmButton(tr('모델 지우기'), tr('정말 지우기'), async () => {
+            await call('delete_model', { id }); state.models = await call('local_models'); state.settings = await call('get_settings'); drawModel(); }))
+        : h('div', { class: 'row' },
+          h('span', { class: 'tag' }, tr('아직 받지 않음')),
+          h('button', { class: 'btn', type: 'button', onclick: start }, tr('모델 받기'))));
+  };
+  drawModel();
   const section = (p, extra) => h('div', { class: 'panel' },
     h('div', { class: 'row between' }, h('h2', {}, PROVIDER[p]),
       s[`has_${p}_key`] ? h('span', { class: 'tag', style: 'background:var(--ok-soft);color:var(--ok)' }, tr('키 저장됨')) : h('span', { class: 'tag' }, tr('키 없음'))),
@@ -769,6 +845,10 @@ function viewSettings() {
     h('div', { class: 'panel' },
       h('div', { class: 'grid2' }, field(tr('기본으로 쓸 AI'), f.provider), field(tr('녹음 받아쓰기'), f.transcriber)),
       h('p', { class: 'hint' }, tr('녹음 파일을 글로 받아쓰는 기능은 OpenAI와 Gemini에만 있습니다. 받아쓴 글의 요약과 일감 추출은 어느 AI로든 됩니다.'))),
+    h('div', { class: 'panel' },
+      h('h2', {}, tr('이 컴퓨터에서 받아쓰기')),
+      h('p', { class: 'hint' }, tr('마이크 받아쓰기를 API 키 없이 이 컴퓨터 안에서 처리합니다. 소리는 밖으로 나가지 않습니다. 모델을 처음 한 번 내려받아야 하고, 화자 구분은 되지 않습니다.')),
+      h('div', { class: 'grid2' }, field(tr('받아쓰기 모델'), f.local_model), modelBox)),
     section('claude'),
     section('openai', [h('div', { class: 'grid2' }, field(tr('받아쓰기 모델 이름'), f.openai_transcribe_model), field(tr('화자 구분 모델 이름'), f.openai_diarize_model)),
       h('p', { class: 'hint' }, tr('녹음 파일을 받아쓸 때 말하는 사람을 화자 A, B로 구분합니다. 비워 두면 구분하지 않습니다. Gemini는 따로 설정하지 않아도 구분합니다.'))]),
@@ -783,7 +863,7 @@ function viewSettings() {
     for (const p of Object.keys(PROVIDER)) { const v = f[`${p}_key`].value.trim(); if (v) keys[p] = v; }
     try {
       state.settings = await call('save_settings', { keys, settings: { ...s, lang: f.lang.value,
-        provider: f.provider.value, transcriber: f.transcriber.value, claude_model: f.claude_model.value,
+        provider: f.provider.value, transcriber: f.transcriber.value, local_model: f.local_model.value, claude_model: f.claude_model.value,
         openai_model: f.openai_model.value, openai_transcribe_model: f.openai_transcribe_model.value, openai_diarize_model: f.openai_diarize_model.value.trim(), gemini_model: f.gemini_model.value } });
       if (f.lang.value !== I18N.lang) { I18N.setLang(f.lang.value); I18N.applyStatic(); }
       toast(tr('설정을 저장했습니다.')); render();
@@ -822,8 +902,21 @@ async function init() {
   });
   // 다른 프로그램(Claude 연결 등)이 일감을 바꿨을 수 있으니 창으로 돌아올 때 다시 불러온다.
   window.addEventListener('focus', async () => {
-    if (document.querySelector('dialog[open]') || !['board', 'calendar'].includes(state.view)) return;
+    if (document.querySelector('dialog[open]')) return;
+    // AI 정리 화면에서는 입력을 건드리지 않도록, Claude가 넘긴 글을 가져갔을 때만 다시 그린다.
+    if (state.view === 'inbox' && !state.inbox.job && !state.inbox.review && state.notes.length) {
+      const notes = await invoke('list_notes').catch(() => null);
+      if (!notes || notes.length === state.notes.length) return;
+      await loadAll(); render();
+      return;
+    }
+    if (!['board', 'calendar'].includes(state.view)) return;
     await loadAll(); render();
+  });
+  await listen('model-progress', ({ payload: p }) => {
+    if (!state.dl || state.dl.id !== p.id) return;
+    state.dl = p;
+    if (state.view === 'settings') drawModel();
   });
   await listen('tasks-changed', async () => {
     if (T) invoke('widget_is_open').then(setWidget);

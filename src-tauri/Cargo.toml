@@ -32,6 +32,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 encoding_rs = "0.8"
 # Windows는 자격 증명 관리자, macOS는 키체인에 API 키를 저장한다.
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
+# 이 컴퓨터 안에서 도는 받아쓰기(whisper.cpp). 빌드에 cmake가 필요하다.
+whisper-rs = "0.16"
+sha2 = "0.10"
 
 [features]
 # cargo build 만으로도 UI 자산이 exe에 내장되도록 프로덕션 모드를 기본으로 켠다.

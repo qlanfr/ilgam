@@ -257,3 +257,12 @@ body.widget { display: flex; flex-direction: column; height: 100vh; background: 
 .speaker > span { flex: none; min-width: 64px; font-weight: 600; }
 .speaker > .input { flex: 1; min-width: 0; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, inherit); cursor: pointer; }
+
+/* Claude 앱에 넘긴 글 목록, 글 안의 링크형 버튼, 모델 내려받기 진행 막대 */
+.notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.notes li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.note-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.note-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+progress { width: 140px; height: 8px; accent-color: var(--accent); }

@@ -49,6 +49,8 @@ if (!window.__TAURI__) (() => {
       render();
     }, 500));
   }
+  const MODELS = [{ id: 'small', size: 190085487, ready: false, downloading: false }, { id: 'turbo', size: 574041195, ready: false, downloading: false }];
+  let notes = [];
   const api = {
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),
     save_project: ({ id, name }) => { if (id) { db.projects.find((p) => p.id === id).name = name; return id; } db.projects.push({ id: ++seq, name }); return seq; },
@@ -67,8 +69,8 @@ if (!window.__TAURI__) (() => {
     },
     delete_doc: ({ id }) => { db.docs = db.docs.filter((x) => x.id !== id); },
     accept_tasks: ({ doc, tasks }) => { const dd = db.docs.find((x) => x.id === doc); dd.accepted = true; dd.task_count = tasks.length; tasks.forEach((t) => db.tasks.push({ ...t, id: ++seq, doc_id: doc, project_id: dd.project_id, start_date: null })); return tasks.length; },
-    get_settings: () => db.settings,
-    save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; return db.settings; },
+    get_settings: () => { db.settings.local_model ||= 'small'; db.settings.has_local_model = MODELS.find((m) => m.id === db.settings.local_model).ready; return db.settings; },
+    save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; api.get_settings(); return db.settings; },
     scan_paths: ({ paths }) => ({ total: paths.length, text: 0, image: paths.length, pdf: 0, audio: 0, skipped: 0, bytes: 0 }),
     cancel_analysis: () => {},
     app_info: () => ({ version: '0.2.0', updater: !shot, sponsor: !shot }),
@@ -77,6 +79,14 @@ if (!window.__TAURI__) (() => {
     open_link: () => {},
     transcribe_recording: () => new Promise((res) => setTimeout(() => res('화자 A: (미리보기) 견적서는 제가 오늘 보낼게요.\n화자 B: (미리보기) 네, 장소는 제가 예약하겠습니다.'), 1500)),
     transcribe_chunk: () => '(미리보기) 받아쓴 문장입니다.',
+    local_models: () => MODELS,
+    download_model: ({ id }) => new Promise((res) => { const m = MODELS.find((x) => x.id === id); let d = 0;
+      const t = setInterval(() => { d += m.size / 8; emit('model-progress', { id, done: Math.min(d, m.size), total: m.size }); if (d >= m.size) { clearInterval(t); m.ready = true; res(); } }, 350); }),
+    cancel_model_download: () => {},
+    delete_model: ({ id }) => { MODELS.find((x) => x.id === id).ready = false; },
+    save_note: ({ kind, text, project }) => { notes.unshift({ id: ++seq, kind, title: text.trim().split('\n')[0].slice(0, 60), chars: text.trim().length, preview: text.slice(0, 200), created_at: '2026-12-23 10:00:00', project_id: project }); return seq; },
+    list_notes: () => notes,
+    delete_note: ({ id }) => { notes = notes.filter((n) => n.id !== id); },
     start_analysis: ({ input }) => {
       const job_id = 'job-mock';
       let n = 0;

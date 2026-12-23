@@ -47,6 +47,16 @@ You pay your AI provider for what you use. A folder of 1,000 images means roughl
 - There is no Ilgam server, account or telemetry.
 - When you run an AI summary, the text and files you added are sent to the AI provider you selected (Anthropic, OpenAI or Google). Their data policies apply to that content. Nothing is sent anywhere otherwise.
 
+## Use it without an API key (Claude subscription only)
+
+You can go from dictation to tasks with no API key.
+
+1. In **Settings → Transcribe on this computer**, download the model once (standard is about 190 MB, high quality about 570 MB). Dictation then runs on your computer and the audio never leaves it.
+2. In **AI summary**, dictate or paste a conversation and press **Hand off to Claude app**.
+3. In a Claude app connected as described under "Connect to the Claude desktop app", say "Summarize the notes I handed off in Ilgam and add the tasks". Claude reads the text, adds the tasks and saves a summary to History.
+
+This path does not label speakers and cannot read files (images, PDFs, audio files). Those need an API key.
+
 ## Limits
 
 - PDFs up to 20 MB, documents up to 50 MB, images up to 80 MB each.
@@ -125,6 +135,8 @@ To preview the interface in a browser with sample data, serve the `ui/` folder w
 ### Translations
 
 All interface text lives in [ui/i18n.js](ui/i18n.js). The Korean source string is the key, followed by the English, Japanese and Chinese versions. Corrections are welcome.
+
+On-device transcription builds whisper.cpp, so CMake and libclang (LLVM) are required. On Windows, if they are not on PATH, point to them with the `CMAKE` and `LIBCLANG_PATH` environment variables.
 
 ## License
 

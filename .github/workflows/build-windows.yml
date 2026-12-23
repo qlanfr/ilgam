@@ -1,0 +1,39 @@
+# 릴리스 전에 윈도우 설치 파일을 시험용으로 만든다. 자동 업데이트 파일은 만들지 않는다.
+# 사용법: GitHub 저장소 → Actions → "윈도우 앱 빌드" → Run workflow → 끝나면 Artifacts에서 내려받기
+name: 윈도우 앱 빌드
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: 단위 테스트
+        working-directory: src-tauri
+        run: cargo test --lib
+      - name: 앱 빌드
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: 연결(MCP) 모드 확인
+        shell: bash
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | src-tauri/target/release/ilgam.exe --mcp | tee mcp.out
+          grep -q 'finish_note' mcp.out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ilgam-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

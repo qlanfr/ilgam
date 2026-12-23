@@ -46,6 +46,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             updated_at TEXT NOT NULL
          );
          CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
+         CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     )?;
     // 예전 자료 종류 이름('kakao')을 지금 이름('chat')으로 맞춘다.
@@ -315,6 +323,54 @@ pub fn update_doc_result(c: &Connection, id: i64, title: &str, result: &Value) -
 
 pub fn delete_doc(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM docs WHERE id=?1", [id])
+}
+
+/// Claude 앱에 정리를 맡기려고 넘겨 둔 글. 정리가 끝나면 지운다.
+#[derive(Serialize)]
+pub struct Note {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub chars: i64,
+    pub preview: String,
+    pub created_at: String,
+    pub project_id: Option<i64>,
+}
+
+pub fn insert_note(c: &Connection, kind: &str, title: &str, body: &str, project_id: Option<i64>) -> rusqlite::Result<i64> {
+    c.execute(
+        "INSERT INTO notes (kind,title,body,created_at,project_id) VALUES (?1,?2,?3,?4,?5)",
+        params![kind, title, body, now(), project_id],
+    )?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn list_notes(c: &Connection) -> rusqlite::Result<Vec<Note>> {
+    let mut st = c.prepare("SELECT id,kind,title,LENGTH(body),SUBSTR(body,1,200),created_at,project_id FROM notes ORDER BY id DESC")?;
+    let rows = st.query_map([], |r| {
+        Ok(Note {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            title: r.get(2)?,
+            chars: r.get(3)?,
+            preview: r.get(4)?,
+            created_at: r.get(5)?,
+            project_id: r.get(6)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// (종류, 제목, 본문, 프로젝트)
+pub fn get_note(c: &Connection, id: i64) -> rusqlite::Result<Option<(String, String, String, Option<i64>)>> {
+    c.query_row("SELECT kind,title,body,project_id FROM notes WHERE id=?1", [id], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })
+    .optional()
+}
+
+pub fn delete_note(c: &Connection, id: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM notes WHERE id=?1", [id])
 }
 
 pub fn get_setting(c: &Connection, key: &str) -> Option<String> {
