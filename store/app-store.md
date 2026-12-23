@@ -9,7 +9,7 @@ App Store Connect에 붙여넣을 내용입니다. 글자 수 제한은 Apple �
 | 기본 카테고리 | 생산성 (Productivity) |
 | 보조 카테고리 | 비즈니스 (Business) |
 | 가격 | 무료 |
-| 개인정보 처리방침 URL | https://qlanfr.github.io/ilgam/privacy.html |
+| 개인정보 처리방침 URL | https://formicslab.com/ilgam/privacy.html (qlanfr.github.io/ilgam/privacy.html 로 넘어감) |
 | 지원 URL | https://github.com/qlanfr/ilgam/issues |
 | 마케팅 URL (선택) | https://github.com/qlanfr/ilgam |
 | 저작권 | 2026 formicslab |
