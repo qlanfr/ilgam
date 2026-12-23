@@ -20,7 +20,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub job: Mutex<Option<(String, Arc<AtomicBool>)>>,
     /// 이 컴퓨터에서 받아쓰는 모델 파일을 두는 폴더
-    pub models_dir: std::path::PathBuf,
+    pub models: stt::ModelDirs,
     /// 불러 둔 받아쓰기 모델 (모델 id, 컨텍스트). 한 번 불러오면 다음 조각부터 바로 쓴다.
     pub whisper: Mutex<Option<(String, Arc<whisper_rs::WhisperContext>)>>,
     /// 내려받는 중인 모델 (모델 id, 취소 깃발)
@@ -297,15 +297,15 @@ fn load_settings(c: &Connection) -> Settings {
 }
 
 /// 설정에 "고른 모델을 받아 두었는지"까지 채워 화면에 돌려준다.
-fn settings_view(c: &Connection, models_dir: &std::path::Path) -> Settings {
+fn settings_view(c: &Connection, models: &stt::ModelDirs) -> Settings {
     let mut s = load_settings(c);
-    s.has_local_model = stt::model(&s.local_model).is_some_and(|m| stt::ready(models_dir, m));
+    s.has_local_model = stt::model(&s.local_model).is_some_and(|m| models.find(m).is_some());
     s
 }
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
-    Ok(settings_view(&conn(&state), &state.models_dir))
+    Ok(settings_view(&conn(&state), &state.models))
 }
 
 /// 키 값: 생략(null)이면 그대로 두고, 빈 문자열이면 지우고, 값이 있으면 바꾼다.
@@ -362,7 +362,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
         db::set_setting(&c, "lang", &settings.lang).map_err(db_err)?;
         let _ = app.emit("lang-changed", &settings.lang);
     }
-    Ok(settings_view(&c, &state.models_dir))
+    Ok(settings_view(&c, &state.models))
 }
 
 /// 화면 언어만 바꾼다(첫 실행 때 OS 언어를 기록하는 데도 쓴다).
@@ -487,8 +487,8 @@ enum SttEngine {
 const NO_ENGINE: &str = "받아쓰기를 쓰려면 설정에서 이 컴퓨터용 받아쓰기 모델을 받거나 OpenAI 또는 Gemini 키를 입력해 주세요.";
 
 /// 마이크 받아쓰기 엔진: 설정에서 "이 컴퓨터"를 골랐고 모델이 있으면 그것을, 아니면 키가 있는 AI를, 그것도 없으면 받아 둔 모델을 쓴다.
-fn pick_engine(s: &Settings, models_dir: &std::path::Path) -> Option<SttEngine> {
-    let local = stt::model(&s.local_model).filter(|m| stt::ready(models_dir, m));
+fn pick_engine(s: &Settings, models: &stt::ModelDirs) -> Option<SttEngine> {
+    let local = stt::model(&s.local_model).filter(|m| models.find(m).is_some());
     if s.transcriber == "local" {
         if let Some(m) = local {
             return Some(SttEngine::Local(m));
@@ -504,11 +504,14 @@ async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, w
         let guard = state.whisper.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().filter(|(id, _)| id == m.id).map(|(_, ctx)| ctx.clone())
     };
-    let dir = state.models_dir.clone();
+    let dirs = state.models.clone();
     let (ctx, text) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = match cached {
             Some(ctx) => ctx,
-            None => Arc::new(stt::load(&dir, m)?),
+            None => {
+                let file = dirs.find(m).ok_or_else(|| NO_ENGINE.to_string())?;
+                Arc::new(stt::load(&file)?)
+            }
         };
         let text = stt::transcribe(&ctx, samples, &lang)?;
         Ok::<_, String>((ctx, text))
@@ -533,7 +536,7 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
         return Err(bad());
     }
     let s = load_settings(&conn(&state));
-    match pick_engine(&s, &state.models_dir).ok_or_else(|| NO_ENGINE.to_string())? {
+    match pick_engine(&s, &state.models).ok_or_else(|| NO_ENGINE.to_string())? {
         SttEngine::Cloud(cfg) => {
             let http = state.http.clone();
             ai::transcribe_wav(&http, &cfg, bytes).await
@@ -552,6 +555,8 @@ struct LocalModel {
     id: &'static str,
     size: u64,
     ready: bool,
+    /// 앱에 함께 들어 있는 모델(스토어판). 지울 수 없다.
+    bundled: bool,
     downloading: bool,
 }
 
@@ -560,7 +565,13 @@ fn local_models(state: State<'_, AppState>) -> Vec<LocalModel> {
     let busy = state.model_dl.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(id, _)| id.clone());
     stt::MODELS
         .iter()
-        .map(|m| LocalModel { id: m.id, size: m.size, ready: stt::ready(&state.models_dir, m), downloading: busy.as_deref() == Some(m.id) })
+        .map(|m| LocalModel {
+            id: m.id,
+            size: m.size,
+            ready: state.models.find(m).is_some(),
+            bundled: state.models.is_bundled(m),
+            downloading: busy.as_deref() == Some(m.id),
+        })
         .collect()
 }
 
@@ -614,7 +625,7 @@ async fn fetch_model(app: &AppHandle, dir: &std::path::Path, m: &'static stt::Mo
 #[tauri::command]
 async fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let m = stt::model(&id).ok_or_else(|| "받아쓰기 설정 값이 올바르지 않습니다.".to_string())?;
-    if stt::ready(&state.models_dir, m) {
+    if state.models.find(m).is_some() {
         return Ok(());
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -625,7 +636,7 @@ async fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) 
         }
         *busy = Some((m.id.to_string(), cancel.clone()));
     }
-    let out = fetch_model(&app, &state.models_dir, m, &cancel).await;
+    let out = fetch_model(&app, &state.models.user, m, &cancel).await;
     *state.model_dl.lock().unwrap_or_else(|e| e.into_inner()) = None;
     out
 }
@@ -646,7 +657,7 @@ fn delete_model(state: State<'_, AppState>, id: String) -> Result<(), String> {
             *loaded = None;
         }
     }
-    match std::fs::remove_file(stt::path(&state.models_dir, m)) {
+    match std::fs::remove_file(stt::path(&state.models.user, m)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err("모델 파일을 지우지 못했습니다. 받아쓰기를 멈춘 뒤 다시 시도해 주세요.".into()),
@@ -957,7 +968,10 @@ pub fn run() {
                 db: Mutex::new(db),
                 http,
                 job: Mutex::new(None),
-                models_dir: dir.join("models"),
+                models: stt::ModelDirs {
+                    user: dir.join("models"),
+                    bundled: app.path().resource_dir().ok().map(|d| d.join("models")),
+                },
                 whisper: Mutex::new(None),
                 model_dl: Mutex::new(None),
             });

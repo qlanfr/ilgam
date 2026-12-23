@@ -1,5 +1,8 @@
 {
   "bundle": {
+    "resources": {
+      "resources/models/ggml-small-q5_1.bin": "models/ggml-small-q5_1.bin"
+    },
     "macOS": {
       "entitlements": "./Entitlements.appstore.build.plist",
       "files": {

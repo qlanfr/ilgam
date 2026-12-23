@@ -74,6 +74,12 @@ jobs:
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib --features store,no-sponsor
+      - name: 받아쓰기 모델 내려받기 (스토어판에는 앱에 넣는다)
+        run: |
+          mkdir -p src-tauri/resources/models
+          curl -fL --retry 3 -o src-tauri/resources/models/ggml-small-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+          echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  src-tauri/resources/models/ggml-small-q5_1.bin" | shasum -a 256 -c -
       - name: 앱 빌드 (샌드박스, 스토어용)
         run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app --features store,no-sponsor --config src-tauri/tauri.appstore.conf.json
       - name: 서명과 권한 확인
@@ -84,6 +90,8 @@ jobs:
           codesign -d --entitlements - "$APP" | tee entitlements.out
           grep -q 'com.apple.security.app-sandbox' entitlements.out
           test -f "$APP/Contents/embedded.provisionprofile"
+          # 받아쓰기 모델이 앱 안에 들어갔는지
+          test -s "$APP/Contents/Resources/models/ggml-small-q5_1.bin"
       - name: 설치 파일(.pkg) 만들기
         run: xcrun productbuild --sign "$PKG_SIGNING_IDENTITY" --component "$APP" /Applications Ilgam.pkg
       - uses: actions/upload-artifact@v4

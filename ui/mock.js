@@ -49,7 +49,7 @@ if (!window.__TAURI__) (() => {
       render();
     }, 500));
   }
-  const MODELS = [{ id: 'small', size: 190085487, ready: false, downloading: false }, { id: 'turbo', size: 574041195, ready: false, downloading: false }];
+  const MODELS = [{ id: 'small', size: 190085487, ready: false, bundled: false, downloading: false }, { id: 'turbo', size: 574041195, ready: false, bundled: false, downloading: false }];
   let notes = [];
   const api = {
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),

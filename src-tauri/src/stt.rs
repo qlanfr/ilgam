@@ -46,8 +46,28 @@ pub fn ready(dir: &Path, m: &Model) -> bool {
     std::fs::metadata(path(dir, m)).map(|f| f.is_file() && f.len() == m.size).unwrap_or(false)
 }
 
-pub fn load(dir: &Path, m: &Model) -> Result<WhisperContext, String> {
-    let p = path(dir, m);
+/// 모델을 찾는 곳: 사용자가 내려받은 폴더와, 스토어판처럼 앱에 함께 들어 있는 폴더.
+#[derive(Clone)]
+pub struct ModelDirs {
+    pub user: PathBuf,
+    pub bundled: Option<PathBuf>,
+}
+
+impl ModelDirs {
+    pub fn is_bundled(&self, m: &Model) -> bool {
+        self.bundled.as_deref().is_some_and(|dir| ready(dir, m))
+    }
+
+    /// 쓸 수 있는 모델 파일의 경로. 내려받은 것을 먼저 본다.
+    pub fn find(&self, m: &Model) -> Option<PathBuf> {
+        if ready(&self.user, m) {
+            return Some(path(&self.user, m));
+        }
+        self.bundled.as_deref().filter(|dir| ready(dir, m)).map(|dir| path(dir, m))
+    }
+}
+
+pub fn load(p: &Path) -> Result<WhisperContext, String> {
     let p = p.to_str().ok_or("받아쓰기 모델 경로를 읽지 못했습니다.")?;
     WhisperContext::new_with_params(p, WhisperContextParameters::default())
         .map_err(|_| "받아쓰기 모델을 불러오지 못했습니다. 설정에서 모델을 지우고 다시 받아 주세요.".to_string())
@@ -144,5 +164,7 @@ mod tests {
         assert!(MODELS.iter().all(|m| m.sha256.len() == 64 && url(m).starts_with("https://huggingface.co/")));
         let dir = std::env::temp_dir().join("ilgam-no-such-models-dir");
         assert!(!ready(&dir, &MODELS[0]));
+        let dirs = ModelDirs { user: dir.clone(), bundled: Some(dir) };
+        assert!(dirs.find(&MODELS[0]).is_none() && !dirs.is_bundled(&MODELS[0]));
     }
 }

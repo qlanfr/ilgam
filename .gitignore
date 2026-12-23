@@ -12,3 +12,6 @@ src-tauri/embedded.provisionprofile
 *.p8
 *.cer
 *.certSigningRequest
+
+# 스토어 빌드 때 내려받아 앱에 넣는 받아쓰기 모델
+src-tauri/resources/models/

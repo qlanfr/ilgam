@@ -598,8 +598,9 @@ function viewInbox() {
           oninput: (e) => { ib.text = e.target.value; sync(); } }),
         h('div', { class: 'row between' },
           h('div', { class: 'row' },
-            h('button', { class: 'btn' + (rec.on ? ' danger' : ''), type: 'button', disabled: !canRec || rec.diarizing, 'aria-pressed': String(rec.on),
-              onclick: () => (rec.on ? stopRec() : startRec()) }, rec.on ? tr('받아쓰기 멈추기') : tr('마이크로 받아쓰기')),
+            h('button', { class: 'btn' + (rec.on ? ' danger' : ''), type: 'button', disabled: rec.diarizing || !!state.dl, 'aria-pressed': String(rec.on),
+              onclick: () => { if (rec.on) stopRec(); else if (canRec) startRec(); else { ib.askModel = true; render(); } } },
+              rec.on ? tr('받아쓰기 멈추기') : tr('마이크로 받아쓰기')),
             rec.on && h('span', { class: 'rec-live', role: 'status' }, h('i', { class: 'rec-dot', 'aria-hidden': 'true' }),
               h('span', {}, tr('녹음 중')), h('span', { id: 'rec-clock' }, recClock())),
             rec.diarizing && h('span', { class: 'rec-live', role: 'status' }, tr('화자를 구분하는 중…')),
@@ -609,8 +610,19 @@ function viewInbox() {
           h('span', { class: 'hint' }, rec.on ? tr('말한 내용이 10초쯤 뒤에 위 칸에 올라옵니다.')
             : local ? tr('이 컴퓨터 안에서 받아 적습니다. 소리가 밖으로 나가지 않습니다.')
             : canRec ? tr('회의나 통화 내용을 말하는 대로 글로 받아 적습니다.')
-            : [tr('마이크 받아쓰기를 쓰려면 받아쓰기 모델이나 API 키가 필요합니다.'), ' ',
-                h('button', { class: 'link', type: 'button', onclick: () => go('settings') }, tr('설정 열기'))])),
+            : tr('처음 누르면 받아쓰기 모델(약 190MB)을 한 번 받습니다.'))),
+        !canRec && (ib.askModel || state.dl) && h('div', { class: 'callout', role: 'status' },
+          state.dl ? h('span', { id: 'mic-dl' }, dlText(state.dl))
+            : h('span', {}, tr('받아쓰기 모델(약 190MB)을 받을까요? 받은 뒤에는 이 컴퓨터 안에서 받아 적고, 소리가 밖으로 나가지 않습니다.')),
+          h('div', { class: 'row' },
+            state.dl ? h('button', { class: 'btn', type: 'button', onclick: () => invoke('cancel_model_download') }, tr('취소'))
+              : [h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+                  const ok = await fetchModel(state.settings.local_model || 'small', () => { if (state.view === 'inbox') render(); });
+                  ib.askModel = false;
+                  if (state.view === 'inbox') render();
+                  if (ok && state.view === 'inbox') startRec();
+                } }, tr('받고 시작하기')),
+                h('button', { class: 'btn', type: 'button', onclick: () => { ib.askModel = false; render(); } }, tr('취소'))])),
         provider && h('div', { class: 'drop' },
           h('div', {}, h('strong', {}, ib.paths.length ? fileLine : tr('파일·폴더를 창에 끌어다 놓기')),
             !ib.paths.length && h('div', { class: 'hint' }, fileLine),
@@ -804,6 +816,27 @@ function viewDocs() {
 }
 
 // ---------- 설정 ----------
+/** 받아쓰기 모델을 내려받고, 받은 모델을 바로 쓰도록 설정에 저장한다. 성공하면 true. */
+async function fetchModel(id, redraw) {
+  const size = (state.models.find((x) => x.id === id) || {}).size || 0;
+  state.dl = { id, done: 0, total: size };
+  redraw();
+  let ok = false;
+  try {
+    await call('download_model', { id });
+    // 다른 받아쓰기 수단이 없으면 엔진도 이 컴퓨터로 바꾼다.
+    const cur = state.settings, cloud = cur.has_openai_key || cur.has_gemini_key;
+    state.settings = await call('save_settings', { keys: {}, settings: { ...cur, lang: I18N.lang, local_model: id, transcriber: cloud ? cur.transcriber : 'local' } });
+    toast(tr('받아쓰기 모델을 받았습니다.'));
+    ok = true;
+  } catch { /* call()이 이미 알렸다 */ }
+  state.dl = null;
+  state.models = await call('local_models');
+  redraw();
+  return ok;
+}
+const dlText = (dl) => { const pct = dl.total ? Math.floor((dl.done / dl.total) * 100) : 0;
+  return tr('받는 중 {p}% · {a} / {b}MB', { p: pct, a: Math.round(dl.done / 1e6), b: Math.round(dl.total / 1e6) }); };
 const MODEL_OPTIONS = () => [['small', tr('기본 · 약 190MB')], ['turbo', tr('고품질 · 약 570MB (느린 PC에서는 글이 늦게 올라옵니다)')]];
 let drawModel = () => {};
 function viewSettings() {
@@ -828,27 +861,15 @@ function viewSettings() {
   drawModel = () => {
     const id = f.local_model.value, m = state.models.find((x) => x.id === id) || { ready: false };
     const dl = state.dl;
-    const start = async () => {
-      state.dl = { id, done: 0, total: (state.models.find((x) => x.id === id) || {}).size || 0 };
-      drawModel();
-      try {
-        await call('download_model', { id });
-        // 받은 모델을 바로 쓰도록 저장한다. 다른 받아쓰기 수단이 없으면 엔진도 이 컴퓨터로 바꾼다.
-        const cur = state.settings, cloud = cur.has_openai_key || cur.has_gemini_key;
-        state.settings = await call('save_settings', { keys: {}, settings: { ...cur, lang: I18N.lang, local_model: id, transcriber: cloud ? cur.transcriber : 'local' } });
-        f.transcriber.value = state.settings.transcriber;
-        toast(tr('받아쓰기 모델을 받았습니다.'));
-      } catch { /* call()이 이미 알렸다 */ }
-      state.dl = null;
-      state.models = await call('local_models');
-      drawModel();
-    };
+    const start = async () => { if (await fetchModel(id, drawModel)) f.transcriber.value = state.settings.transcriber; };
     const pct = dl && dl.total ? Math.floor((dl.done / dl.total) * 100) : 0;
     modelBox.replaceChildren(h('span', {}, tr('상태')),
       dl ? h('div', { class: 'row' },
           h('progress', { max: '100', value: String(dl.id === id ? pct : 0), 'aria-label': tr('모델 받는 중') }),
-          h('span', { class: 'hint', role: 'status' }, dl.id === id ? tr('받는 중 {p}% · {a} / {b}MB', { p: pct, a: Math.round(dl.done / 1e6), b: Math.round(dl.total / 1e6) }) : tr('다른 모델을 받는 중입니다.')),
+          h('span', { class: 'hint', role: 'status' }, dl.id === id ? dlText(dl) : tr('다른 모델을 받는 중입니다.')),
           h('button', { class: 'btn', type: 'button', onclick: () => invoke('cancel_model_download') }, tr('취소')))
+        : m.bundled ? h('div', { class: 'row' },
+          h('span', { class: 'tag', style: 'background:var(--ok-soft);color:var(--ok)' }, tr('앱에 포함됨')))
         : m.ready ? h('div', { class: 'row' },
           h('span', { class: 'tag', style: 'background:var(--ok-soft);color:var(--ok)' }, tr('받아 둠')),
           confirmButton(tr('모델 지우기'), tr('정말 지우기'), async () => {
@@ -944,6 +965,8 @@ async function init() {
     if (!state.dl || state.dl.id !== p.id) return;
     state.dl = p;
     if (state.view === 'settings') drawModel();
+    const el = $('mic-dl');
+    if (el) el.textContent = dlText(p);
   });
   await listen('tasks-changed', async () => {
     if (T) invoke('widget_is_open').then(setWidget);

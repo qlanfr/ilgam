@@ -56,6 +56,10 @@
     "자료 종류 값이 올바르지 않습니다.": ["The source type is not valid.", "資料の種類が正しくありません。", "资料类型无效。"],
     "넘길 글이 없습니다.": ["There is no text to hand off.", "渡すテキストがありません。", "没有可交出的文字。"],
     "글이 너무 깁니다. 나눠서 넘겨 주세요.": ["The text is too long. Hand it off in parts.", "テキストが長すぎます。分けて渡してください。", "文字过长，请分段交出。"],
+    "앱에 포함됨": ["Included with the app", "アプリに同梱", "应用内置"],
+    "처음 누르면 받아쓰기 모델(약 190MB)을 한 번 받습니다.": ["The first time, the transcription model (about 190 MB) is downloaded once.", "初回のみ、文字起こしモデル（約190MB）をダウンロードします。", "首次使用时会下载一次转写模型（约 190MB）。"],
+    "받아쓰기 모델(약 190MB)을 받을까요? 받은 뒤에는 이 컴퓨터 안에서 받아 적고, 소리가 밖으로 나가지 않습니다.": ["Download the transcription model (about 190 MB)? After that, dictation runs on this computer and the audio never leaves it.", "文字起こしモデル（約190MB）をダウンロードしますか？ダウンロード後はこのコンピューター内で文字起こしし、音声は外に出ません。", "要下载转写模型（约 190MB）吗？下载后将在本机转写，声音不会传到外部。"],
+    "받고 시작하기": ["Download and start", "ダウンロードして開始", "下载并开始"],
     // ----- Claude 앱에 연결 -----
     "Claude 데스크톱 앱 설정 파일({path})의 mcpServers에 아래 ilgam 항목을 추가해줘. 기존 내용은 그대로 두고, 고치기 전에 백업 파일을 만들어줘. 끝나면 Claude 앱을 완전히 종료했다가 다시 켜야 한다고 알려줘.": ["Add the ilgam entry below to mcpServers in the Claude desktop app config file ({path}). Keep everything already there, and make a backup file before you edit. When done, tell me to fully quit the Claude app and open it again.", "Claude デスクトップアプリの設定ファイル（{path}）の mcpServers に、下の ilgam の項目を追加して。既存の内容はそのまま残し、編集前にバックアップファイルを作って。終わったら、Claude アプリを完全に終了して再起動する必要があると教えて。", "请把下面的 ilgam 项添加到 Claude 桌面应用配置文件（{path}）的 mcpServers 中。保留已有内容，修改前先做备份。完成后提醒我需要完全退出 Claude 应用再重新打开。"],
     "복사했습니다.": ["Copied.", "コピーしました。", "已复制。"],
