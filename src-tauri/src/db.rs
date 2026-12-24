@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -52,13 +52,39 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             kind TEXT NOT NULL,
             title TEXT NOT NULL,
             body TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            done_at TEXT
          );
          CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     )?;
     // 예전 자료 종류 이름('kakao')을 지금 이름('chat')으로 맞춘다.
     conn.execute("UPDATE docs SET kind='chat' WHERE kind='kakao'", [])?;
+    // 0.3.0이 만든 notes 표에는 정리가 끝난 때를 적는 done_at 칸이 없다. 없으면 더한다.
+    add_note_done_at(&conn)?;
     Ok(conn)
+}
+
+/// notes 표에 done_at 칸이 있는지.
+fn note_has_done_at(c: &Connection) -> rusqlite::Result<bool> {
+    c.prepare("SELECT 1 FROM pragma_table_info('notes') WHERE name='done_at'")?.exists([])
+}
+
+/// 예전 버전이 만든 notes 표에 done_at 칸을 더한다. 넘겨 둔 글은 그대로 남고, 모두 아직 정리되지 않은 글이 된다.
+fn add_note_done_at(c: &Connection) -> rusqlite::Result<()> {
+    if note_has_done_at(c)? {
+        return Ok(());
+    }
+    match c.execute("ALTER TABLE notes ADD COLUMN done_at TEXT", []) {
+        Ok(_) => Ok(()),
+        // 앱과 연결 모드(ilgam --mcp)가 같은 때에 처음 열면 다른 쪽이 먼저 더했을 수 있다. 칸이 생겼으면 된 것이다.
+        Err(e) => {
+            if note_has_done_at(c)? {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }
+    }
 }
 
 fn now() -> String {
@@ -325,7 +351,8 @@ pub fn delete_doc(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM docs WHERE id=?1", [id])
 }
 
-/// Claude 앱에 정리를 맡기려고 넘겨 둔 글. 정리가 끝나면 지운다.
+/// Claude 앱에 정리를 맡기려고 넘겨 둔 글. 정리가 끝나도 지우지 않고 끝난 때(done_at)만 적어 둔다.
+/// 글을 지우는 것은 사용자가 앱에서 직접 한다(delete_note, take_note).
 #[derive(Serialize)]
 pub struct Note {
     pub id: i64,
@@ -335,6 +362,8 @@ pub struct Note {
     pub preview: String,
     pub created_at: String,
     pub project_id: Option<i64>,
+    /// 정리가 끝났는지. false면 Claude 앱이 가져가기를 기다리는 글이다.
+    pub done: bool,
 }
 
 pub fn insert_note(c: &Connection, kind: &str, title: &str, body: &str, project_id: Option<i64>) -> rusqlite::Result<i64> {
@@ -345,8 +374,12 @@ pub fn insert_note(c: &Connection, kind: &str, title: &str, body: &str, project_
     Ok(c.last_insert_rowid())
 }
 
+/// 넘긴 글 전부. 기다리는 글이 먼저, 정리가 끝난 글이 그 뒤에 오고, 각각 새로 넘긴 글이 먼저다.
 pub fn list_notes(c: &Connection) -> rusqlite::Result<Vec<Note>> {
-    let mut st = c.prepare("SELECT id,kind,title,LENGTH(body),SUBSTR(body,1,200),created_at,project_id FROM notes ORDER BY id DESC")?;
+    let mut st = c.prepare(
+        "SELECT id,kind,title,LENGTH(body),SUBSTR(body,1,200),created_at,project_id,done_at IS NOT NULL
+         FROM notes ORDER BY done_at IS NOT NULL, id DESC",
+    )?;
     let rows = st.query_map([], |r| {
         Ok(Note {
             id: r.get(0)?,
@@ -356,6 +389,7 @@ pub fn list_notes(c: &Connection) -> rusqlite::Result<Vec<Note>> {
             preview: r.get(4)?,
             created_at: r.get(5)?,
             project_id: r.get(6)?,
+            done: r.get(7)?,
         })
     })?;
     rows.collect()
@@ -367,6 +401,25 @@ pub fn get_note(c: &Connection, id: i64) -> rusqlite::Result<Option<(String, Str
         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     })
     .optional()
+}
+
+/// 넘긴 글에 정리가 끝났다고 적는다. 글은 지우지 않는다.
+/// 바뀐 줄 수를 돌려준다. 그 id의 글이 없거나 이미 정리가 끝난 글이면 0이다.
+pub fn finish_note(c: &Connection, id: i64) -> rusqlite::Result<usize> {
+    c.execute("UPDATE notes SET done_at=?1 WHERE id=?2 AND done_at IS NULL", params![now(), id])
+}
+
+/// 넘긴 글의 본문 전체를 돌려준다. 그 id의 글이 없으면 None.
+/// 아직 기다리는 글이면 넘긴 것을 거두는 셈이라 목록에서 지우고, 정리가 끝난 글은 그대로 둔다.
+/// 읽기와 지우기를 한 트랜잭션으로 묶어, 본문을 돌려주지 못한 채 글만 지워지는 일이 없게 한다.
+pub fn take_note(c: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+    let body: Option<String> = tx.query_row("SELECT body FROM notes WHERE id=?1", [id], |r| r.get(0)).optional()?;
+    if body.is_some() {
+        tx.execute("DELETE FROM notes WHERE id=?1 AND done_at IS NULL", [id])?;
+    }
+    tx.commit()?;
+    Ok(body)
 }
 
 pub fn delete_note(c: &Connection, id: i64) -> rusqlite::Result<usize> {
@@ -442,4 +495,129 @@ pub fn save_project(c: &Connection, id: Option<i64>, name: &str) -> rusqlite::Re
 /// 프로젝트만 지운다. 속한 일감과 기록은 '미분류'로 남는다(ON DELETE SET NULL).
 pub fn delete_project(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM projects WHERE id=?1", [id])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem() -> Connection {
+        open(Path::new(":memory:")).unwrap()
+    }
+
+    /// 정리를 끝내도 글은 지워지지 않고 끝났다는 표시만 남는다.
+    #[test]
+    fn finishing_a_note_marks_it_and_keeps_the_text() {
+        let c = mem();
+        let id = insert_note(&c, "transcript", "주간 회의", "회의 원문", None).unwrap();
+        assert!(!list_notes(&c).unwrap()[0].done);
+        assert_eq!(finish_note(&c, id).unwrap(), 1);
+        let notes = list_notes(&c).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!((notes[0].id, notes[0].done, notes[0].chars, notes[0].preview.as_str()), (id, true, 5, "회의 원문"));
+        let (kind, title, body, project_id) = get_note(&c, id).unwrap().unwrap();
+        assert_eq!((kind.as_str(), title.as_str(), body.as_str(), project_id), ("transcript", "주간 회의", "회의 원문", None));
+        // 이미 끝난 글과 없는 글에는 아무것도 바뀌지 않는다.
+        assert_eq!(finish_note(&c, id).unwrap(), 0);
+        assert_eq!(finish_note(&c, id + 1).unwrap(), 0);
+        assert_eq!(list_notes(&c).unwrap().len(), 1);
+    }
+
+    /// 도로 꺼내면 본문 전체를 돌려준다. 기다리던 글은 목록에서 빠지고, 정리가 끝난 글과 다른 글은 그대로 남는다.
+    #[test]
+    fn taking_a_note_returns_the_whole_text_and_removes_only_a_waiting_note() {
+        let c = mem();
+        // 목록의 미리보기(200자)보다 훨씬 긴 글도 전체를 돌려준다.
+        let long = "가나다\n".repeat(2000);
+        let waiting = insert_note(&c, "chat", "기다리는 글", &long, None).unwrap();
+        let finished = insert_note(&c, "transcript", "끝난 글", "끝난 글의 원문", None).unwrap();
+        let other = insert_note(&c, "chat", "남는 글", "남는 글의 원문", None).unwrap();
+        finish_note(&c, finished).unwrap();
+        assert_eq!(take_note(&c, waiting).unwrap().as_deref(), Some(long.as_str()));
+        assert_eq!(take_note(&c, finished).unwrap().as_deref(), Some("끝난 글의 원문"));
+        // 기다리던 글은 없어졌고, 정리가 끝난 글은 몇 번을 꺼내도 남아 있다.
+        assert_eq!(take_note(&c, waiting).unwrap(), None);
+        assert_eq!(take_note(&c, finished).unwrap().as_deref(), Some("끝난 글의 원문"));
+        let left: Vec<(i64, bool)> = list_notes(&c).unwrap().iter().map(|n| (n.id, n.done)).collect();
+        assert_eq!(left, vec![(other, false), (finished, true)]);
+        // 없는 글을 꺼내려 한 뒤에도 트랜잭션이 열린 채 남지 않는다.
+        assert!(c.is_autocommit());
+    }
+
+    /// 목록은 기다리는 글이 먼저, 정리가 끝난 글이 그 뒤에 오고, 각각 새로 넘긴 글이 먼저다.
+    #[test]
+    fn notes_are_listed_waiting_first_then_finished_newest_first() {
+        let c = mem();
+        let ids: Vec<i64> = (1..=5).map(|i| insert_note(&c, "chat", &format!("글 {i}"), "본문", None).unwrap()).collect();
+        // 넷째 글을 먼저, 둘째 글을 나중에 끝낸다. 끝낸 순서가 아니라 넘긴 순서를 따른다.
+        finish_note(&c, ids[3]).unwrap();
+        finish_note(&c, ids[1]).unwrap();
+        let listed: Vec<(i64, bool)> = list_notes(&c).unwrap().iter().map(|n| (n.id, n.done)).collect();
+        assert_eq!(listed, vec![(ids[4], false), (ids[2], false), (ids[0], false), (ids[3], true), (ids[1], true)]);
+    }
+
+    /// 0.3.0이 만든 DB에서 넘긴 글과 관계있는 부분. notes 표에 done_at 칸이 없다.
+    const DB_0_3_0: &str = "PRAGMA journal_mode=WAL;
+         CREATE TABLE projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+         );
+         CREATE TABLE notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL
+         );
+         INSERT INTO projects (name,created_at) VALUES ('런칭','2026-12-23 09:00:00');
+         INSERT INTO notes (project_id,kind,title,body,created_at) VALUES (1,'transcript','주간 회의','회의 원문','2026-12-23 10:00:00');";
+
+    /// 예전 버전이 만든 DB 파일을 열면 notes 표에 done_at 칸이 생기고, 넘겨 둔 글은 기다리는 글로 그대로 남는다.
+    #[test]
+    fn old_databases_get_the_done_column() {
+        let dir = std::env::temp_dir().join(format!("ilgam-db-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 0.3.0: notes 표는 있지만 done_at 칸이 없다.
+        let file = dir.join("0.3.0.db");
+        {
+            let old = Connection::open(&file).unwrap();
+            old.execute_batch(DB_0_3_0).unwrap();
+            assert!(!note_has_done_at(&old).unwrap());
+        }
+        {
+            let c = open(&file).unwrap();
+            assert!(note_has_done_at(&c).unwrap());
+            let notes = list_notes(&c).unwrap();
+            assert_eq!(notes.len(), 1);
+            assert_eq!((notes[0].title.as_str(), notes[0].project_id, notes[0].done), ("주간 회의", Some(1), false));
+            assert_eq!(get_note(&c, notes[0].id).unwrap().unwrap().2, "회의 원문");
+            assert_eq!(finish_note(&c, notes[0].id).unwrap(), 1);
+            // 앱과 연결 모드(ilgam --mcp)는 같은 파일을 함께 연다. 칸이 이미 있으면 그대로 두고, 끝났다는 표시도 남아 있다.
+            let again = open(&file).unwrap();
+            let notes = list_notes(&again).unwrap();
+            assert_eq!((notes.len(), notes[0].done), (1, true));
+            let id = insert_note(&again, "chat", "새 글", "새 원문", None).unwrap();
+            assert_eq!(list_notes(&c).unwrap()[0].id, id);
+        }
+
+        // 0.2.0: notes 표가 아예 없다.
+        let file = dir.join("0.2.0.db");
+        {
+            let old = Connection::open(&file).unwrap();
+            old.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO settings (key,value) VALUES ('lang','ja');").unwrap();
+        }
+        {
+            let c = open(&file).unwrap();
+            assert!(note_has_done_at(&c).unwrap());
+            assert_eq!(get_setting(&c, "lang").as_deref(), Some("ja"));
+            let id = insert_note(&c, "chat", "새 글", "새 원문", None).unwrap();
+            assert_eq!(finish_note(&c, id).unwrap(), 1);
+            assert!(list_notes(&c).unwrap()[0].done);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
