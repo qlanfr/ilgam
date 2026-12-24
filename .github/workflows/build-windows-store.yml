@@ -12,6 +12,8 @@ name: 윈도우 스토어(MSIX) 빌드
 
 on:
   workflow_dispatch:
+  push:
+    branches: [windows-store-ci]
 
 permissions:
   contents: read
