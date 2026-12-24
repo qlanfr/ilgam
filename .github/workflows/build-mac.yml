@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
@@ -25,12 +25,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          prefix-key: v1-portable  # 받아쓰기 엔진의 빌드 설정(.cargo/config.toml)을 바꾸면 이 이름도 바꿔, 예전 설정으로 빌드된 캐시를 쓰지 않게 한다
       - name: 말소리 감지 모델 받기
         shell: bash
         run: bash scripts/get-vad-model.sh
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib
+      - name: 받아쓰기 엔진 빌드 설정 확인 (테스트 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
       - name: 실제 음성으로 받아쓰기 시험
         shell: bash
         run: |
@@ -63,6 +67,13 @@ jobs:
             echo "::warning::앱 빌드가 실패해 다시 시도합니다 ($attempt/3)."
             sleep 30
           done
+      - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
+      - name: 오래된 macOS에서도 켜지는지 확인
+        run: |
+          BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)
+          bash scripts/check-mac-old-os.sh "$BIN"
       - name: 연결(MCP) 모드 확인
         run: |
           BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)

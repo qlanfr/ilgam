@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
@@ -23,25 +23,37 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          prefix-key: v1-portable  # 받아쓰기 엔진의 빌드 설정(.cargo/config.toml)을 바꾸면 이 이름도 바꿔, 예전 설정으로 빌드된 캐시를 쓰지 않게 한다
       - name: 말소리 감지 모델 받기
         shell: bash
         run: bash scripts/get-vad-model.sh
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib
+      - name: 받아쓰기 엔진 빌드 설정 확인 (테스트 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
       - name: 실제 음성으로 받아쓰기 시험
         shell: bash
         run: |
           # 받아쓰기 엔진과 모델이 이 운영체제에서 실제 말소리를 글로 바꾸는지 본다(공개 샘플: 케네디 연설 11초).
+          # 배포하는 앱과 같은 설정(--release)으로 돌린다. 윈도우에서는 테스트 빌드와 배포 빌드가 엔진의 다른 컴파일 옵션을 써서,
+          # 테스트 빌드만 시험하면 배포하는 쪽이 느리거나 깨져도 모른다(.cargo/whisper-msvc.cmake).
           mkdir -p stt-test
           curl -fL --retry 3 -o stt-test/ggml-small-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
           curl -fL --retry 3 -o stt-test/jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
           cd src-tauri
           ILGAM_TEST_MODEL_DIR=../stt-test ILGAM_TEST_WAV=../stt-test/jfk.wav ILGAM_TEST_EXPECT="ask not,country" \
-            cargo test --lib -- --ignored real_speech --nocapture
+            cargo test --release --lib -- --ignored real_speech --nocapture
       - name: 앱 빌드
         shell: bash
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
+      - name: 실행 파일이 찾는 DLL 확인
+        shell: bash
+        run: python scripts/check-exe-imports.py src-tauri/target/release/ilgam.exe
       - name: 연결(MCP) 모드 확인
         shell: bash
         run: |
