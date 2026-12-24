@@ -12,11 +12,11 @@ Paste a conversation or drop a folder of screenshots, recordings, PDFs and docum
 - **Projects.** Tasks, summaries and the calendar can be scoped to a project.
 - **AI summary.** Paste text or add files. You get a summary, key points, decisions, and suggested tasks. Nothing is added to the board until you confirm it.
 - **Any number of files.** Folders are scanned recursively. Images go to the AI in batches, and a file that fails is listed while the rest is still summarized.
-- **Recordings.** Audio is transcribed with OpenAI or Gemini, then summarized by the AI you picked.
-- **Speaker labels.** Recordings are transcribed with speakers marked as Speaker A, B, C, so the summary can tell who agreed to do what. Names are not detected from voices. Live dictation gets speaker labels too: when you stop, the whole recording is transcribed once more.
-- **Live dictation.** Press the microphone button in AI summary and speech is turned into text about every 10 seconds, using your OpenAI or Gemini key. The microphone is on only while you record.
+- **Recording files.** Audio is transcribed with OpenAI or Gemini, then summarized by the AI you picked.
+- **Speaker labels.** Recordings are transcribed with speakers marked as Speaker A, B, C, so the summary can tell who agreed to do what. Names are not detected from voices. Live dictation gets speaker labels too when it uses OpenAI or Gemini: after you stop, the whole recording is transcribed once more.
+- **Live dictation.** Press the microphone button in AI summary and speech is turned into text about every 10 seconds. It runs on your computer with no API key, or uses OpenAI or Gemini. The microphone is on only while you record.
 - **Desktop widget.** A small always-on-top window with overdue, today and the next 7 days.
-- **Claude connection (MCP).** The Claude desktop app can read, add and update your tasks.
+- **Claude connection (MCP).** The Claude desktop app can read, add and update your tasks, and summarize notes you hand off to it.
 - **Four languages.** Korean, English, Japanese and Simplified Chinese. The AI writes summaries and tasks in the language you choose.
 
 Supported files: `txt` `md` `csv` `docx` `pptx` `xlsx`, `png` `jpg` `webp` `gif` `bmp`, `pdf`, `mp3` `m4a` `wav` `mp4` and similar audio formats.
@@ -32,7 +32,7 @@ The builds are not code-signed, so the first launch shows a warning:
 
 ## Set up
 
-1. Open **Settings** and paste an API key for Claude, OpenAI or Gemini. One key is enough.
+1. Open **Settings** and paste an API key for Claude, OpenAI or Gemini. One key is enough. To use Ilgam without a key, see "Use it without an API key" below.
 2. Choose the default AI. For recordings you need an OpenAI or Gemini key, because Claude does not accept audio.
 3. Model names can be edited in Settings if a default is not available on your account.
 
@@ -45,17 +45,22 @@ You pay your AI provider for what you use. A folder of 1,000 images means roughl
   - macOS: `~/Library/Application Support/com.formicslab.ilgam/ilgam.db`
 - API keys are stored in the operating system's secure storage (Windows Credential Manager, macOS Keychain), not in the database.
 - There is no Ilgam server, account or telemetry.
-- When you run an AI summary, the text and files you added are sent to the AI provider you selected (Anthropic, OpenAI or Google). Their data policies apply to that content. Nothing is sent anywhere otherwise.
+- When you run an AI summary, the text and files you added are sent to the AI provider you selected (Anthropic, OpenAI or Google). Their data policies apply to that content.
+- Microphone audio is sent to OpenAI or Gemini only when **Transcription** in Settings is set to one of them. If you choose **This computer**, the audio never leaves it. Only OpenAI and Gemini can transcribe recording files, so those files are sent to whichever has a key, whatever this setting says.
+- The only other places the app connects to are GitHub, to check for a new version, and huggingface.co, to download the transcription model. None of your material is sent there.
+- Saved keys and the data folder can remain after you remove the app. The [privacy policy](https://formicslab.com/ilgam/privacy.html#en) explains how to remove everything.
 
 ## Use it without an API key (Claude subscription only)
 
 You can go from dictation to tasks with no API key.
 
-1. In **Settings → Transcribe on this computer**, download the model once (standard is about 190 MB, high quality about 570 MB). Dictation then runs on your computer and the audio never leaves it.
-2. In **AI summary**, dictate or paste a conversation and press **Hand off to Claude app**.
-3. In a Claude app connected as described under "Connect to the Claude desktop app", say "Summarize the notes I handed off in Ilgam and add the tasks". Claude reads the text, adds the tasks and saves a summary to History.
+1. In **AI summary**, press **Dictate with microphone**. The first time, the transcription model (about 190 MB) is downloaded once. From then on dictation runs on your computer and the audio never leaves it. The high-quality model (about 570 MB) and the spoken language are under **Settings → Transcribe on this computer**.
+2. Press **Hand off to Claude app** to hand off the dictated text or a conversation you pasted.
+3. In a Claude app connected as described under "Connect to the Claude desktop app", say "Summarize the notes I handed off in Ilgam and add the tasks". Claude reads the text, adds the tasks and saves a summary to History. The original text stays in Ilgam, marked as summarized, and you can bring it back or delete it there.
 
 This path does not label speakers and cannot read files (images, PDFs, audio files). Those need an API key.
+
+Dictation on your computer needs a CPU with AVX2 and, on a Mac, macOS 13.3 or later. If yours does not qualify, the app tells you, and you can dictate with an OpenAI or Gemini key instead.
 
 ## Limits
 
@@ -66,7 +71,9 @@ This path does not label speakers and cannot read files (images, PDFs, audio fil
 
 ## Connect to the Claude desktop app
 
-Ilgam can run as a local MCP server, so Claude can list, add and update tasks. Deleting is not exposed.
+Ilgam can run as a local MCP server, so Claude can list, add and update tasks and summarize the notes you hand off. Deleting is not exposed, and summarized notes are not deleted either.
+
+The easiest way is to copy the setup text for your computer from **Settings → Connect to the Claude app** in Ilgam. To do it by hand:
 
 1. In Claude, open Settings → Developer → Edit Config to open `claude_desktop_config.json`.
 2. Add an `ilgam` entry under `mcpServers`, using the path to the Ilgam executable on your computer.
@@ -99,6 +106,12 @@ Windows (use the folder where Ilgam is installed; right-click the shortcut → O
 
 3. Quit Claude completely and start it again.
 
+For Claude Code, run this once, using the path to the Ilgam executable on your computer:
+
+```sh
+claude mcp add --scope user ilgam "--" "/Applications/Ilgam.app/Contents/MacOS/ilgam" --mcp
+```
+
 Then ask in a normal chat, for example "What is due this week in Ilgam?" or "Add a task for tomorrow 3 pm: call the supplier".
 
 ### Slack, Discord, Jira and other tools
@@ -114,6 +127,8 @@ Which connectors are available depends on your Claude plan and workspace. Withou
 ## Updates
 
 Builds downloaded from Releases check GitHub for a newer version when the app starts. If there is one, an **Install version …** button appears at the bottom of the sidebar; nothing is downloaded or installed until you press it. Update files are signed and the app verifies the signature before installing. You can also check by hand in Settings → About.
+
+After an update, quit the Claude app completely and start it again so that it reconnects to the new version of Ilgam.
 
 ## Build from source
 
