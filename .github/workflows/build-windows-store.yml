@@ -134,8 +134,12 @@ jobs:
           Write-Host ('manifest Identity : Name=' + $identity.GetAttribute('Name') + '  Publisher=' + $identity.GetAttribute('Publisher') + '  Version=' + $identity.GetAttribute('Version') + '  ProcessorArchitecture=' + $identity.GetAttribute('ProcessorArchitecture'))
           Copy-Item $manifestPath (Join-Path $root 'logs\AppxManifest.filled.xml')
 
-          # 4) The app. It must not need the Visual C++ runtime DLLs: a clean Windows does not have them and this
-          #    package does not declare the VCLibs framework package. The DLL names are read from the import table.
+          # 4) The app, and the Visual C++ runtime DLLs for as long as the app still needs them.
+          #    A clean Windows has no MSVCP140.dll or VCRUNTIME140.dll, and this package does not declare the
+          #    VCLibs framework package. When ilgam.exe is linked with the C/C++ runtime inside it (+crt-static)
+          #    it imports none of them and nothing is added here. Otherwise the DLLs that Visual Studio ships for
+          #    redistribution are put next to ilgam.exe, together with the DLLs those need (app-local deployment).
+          #    The DLL names are read from the import tables.
           function Get-PeImports([string]$Path) {
             $b = [System.IO.File]::ReadAllBytes($Path)
             $pe = [BitConverter]::ToInt32($b, 0x3C)
@@ -191,19 +195,73 @@ jobs:
           }
           $exe = (Resolve-Path 'src-tauri/target/release/ilgam.exe').Path
           Copy-Item $exe (Join-Path $layout 'ilgam.exe')
-          $imports = @(Get-PeImports $exe)
-          Write-Host ('ilgam.exe imports ' + $imports.Count + ' DLLs: ' + ($imports -join ', '))
-          if ($imports.Count -eq 0) { throw 'the import table of ilgam.exe could not be read' }
-          $vc = @($imports | Where-Object { $_ -match '(?i)^(vcruntime|msvcp|vccorlib|concrt|vcomp|mfc|atl)\d' })
-          if ($vc.Count -gt 0) { throw ('ilgam.exe needs the Visual C++ runtime (' + ($vc -join ', ') + '). Link it statically, or add the Microsoft.VCLibs.140.00.UWPDesktop package dependency to the manifest.') }
-          foreach ($dll in $imports) {
-            $name = $dll -replace ' \(delay-loaded\)$', ''
-            if ($name -match '(?i)^(api-ms-|ext-ms-)') { continue }
-            if (-not (Test-Path (Join-Path $env:SystemRoot ('System32\' + $name))) -and -not (Test-Path (Join-Path $layout $name))) {
-              throw ('ilgam.exe imports ' + $name + ', which is neither a Windows DLL nor in the package')
+          # Names of Visual C++ runtime DLLs. The build server has them in System32 (Visual Studio is installed),
+          # a clean Windows does not. msvcp60.dll and msvcp110_win.dll look alike but are part of Windows.
+          $vcPattern = '(?i)^((vcruntime|msvcp|msvcr|vccorlib|concrt|vcomp|vcamp)\d|(mfc|mfcm|atl)\d{3})'
+          $vcInWindows = @('msvcp60.dll', 'msvcp110_win.dll')
+          $redistDirs = $null
+          $vcAdded = New-Object System.Collections.Generic.List[string]
+          $queue = New-Object System.Collections.Generic.Queue[string]
+          $queue.Enqueue((Join-Path $layout 'ilgam.exe'))
+          while ($queue.Count -gt 0) {
+            $file = $queue.Dequeue()
+            $leaf = Split-Path $file -Leaf
+            $imports = @(Get-PeImports $file)
+            Write-Host ($leaf + ' imports ' + $imports.Count + ' DLLs: ' + ($imports -join ', '))
+            if ($imports.Count -eq 0 -and $leaf -eq 'ilgam.exe') { throw 'the import table of ilgam.exe could not be read' }
+            foreach ($dll in $imports) {
+              $name = $dll -replace ' \(delay-loaded\)$', ''
+              if ($name -match '(?i)^(api-ms-|ext-ms-)') { continue }
+              if (Test-Path (Join-Path $layout $name)) { continue }
+              if ($name -ieq 'ucrtbased.dll' -or $name -match '(?i)^(vcruntime|msvcp|concrt|vccorlib)\d+d\.dll$') {
+                throw ($leaf + ' imports ' + $name + ', a DEBUG runtime DLL that must not be shipped')
+              }
+              if ($name -match $vcPattern -and $vcInWindows -notcontains $name.ToLower()) {
+                if ($null -eq $redistDirs) {
+                  # [Visual Studio]\VC\Redist\MSVC\[version]\x64\Microsoft.VC*.CRT and its neighbours, newest first
+                  $found = @()
+                  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+                  if (Test-Path $vswhere) {
+                    foreach ($vs in @(& $vswhere -products * -property installationPath)) {
+                      $msvc = Join-Path $vs 'VC\Redist\MSVC'
+                      if ($vs -and (Test-Path $msvc)) {
+                        $found += @(Get-ChildItem $msvc -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName 'x64')) })
+                      }
+                    }
+                  }
+                  $redistDirs = @($found | Sort-Object { [version]$_.Name } -Descending)
+                  Write-Host ('Visual C++ redistributable folders: ' + $(if ($redistDirs.Count -gt 0) { ($redistDirs | ForEach-Object { $_.FullName }) -join ' ; ' } else { '(none found)' }))
+                }
+                $source = $null
+                foreach ($d in $redistDirs) {
+                  $hit = Get-ChildItem (Join-Path $d.FullName 'x64') -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                  if ($hit) { $source = $hit.FullName; break }
+                }
+                if (-not $source) {
+                  $source = Join-Path $env:SystemRoot ('System32\' + $name)
+                  if (-not (Test-Path $source)) { throw ($leaf + ' needs ' + $name + ', which is neither in the Visual Studio redistributable folder nor in System32') }
+                  Write-Host ('::warning::' + $name + ' is not in the Visual Studio redistributable folder. The copy in System32 of the build server is used.')
+                }
+                $target = Join-Path $layout (Split-Path $source -Leaf)
+                Copy-Item $source $target
+                $sig = Get-AuthenticodeSignature $target
+                Write-Host ('  added to the package: ' + (Split-Path $target -Leaf) + '  version ' + (Get-Item $target).VersionInfo.ProductVersion + '  from ' + $source + '  signature: ' + $sig.Status + ' ' + $sig.SignerCertificate.Subject)
+                $vcAdded.Add((Split-Path $target -Leaf))
+                $queue.Enqueue($target)
+                continue
+              }
+              if (-not (Test-Path (Join-Path $env:SystemRoot ('System32\' + $name)))) {
+                throw ($leaf + ' imports ' + $name + ', which is neither a Windows DLL nor in the package')
+              }
             }
           }
-          Write-Host 'ilgam.exe does not import the Visual C++ runtime, and every imported DLL is part of Windows.'
+          if ($vcAdded.Count -gt 0) {
+            $vcNote = 'ilgam.exe is not linked with the C/C++ runtime inside it, so ' + $vcAdded.Count + ' Visual C++ runtime DLL(s) were put next to it in the package: ' + ($vcAdded -join ', ') + '.'
+            Write-Host ('::warning::' + $vcNote)
+            [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($vcNote + "`n`n"))
+          } else {
+            Write-Host 'ilgam.exe does not import the Visual C++ runtime, and every imported DLL is part of Windows.'
+          }
 
           # 5) Bundled dictation model. The app looks in [folder of ilgam.exe]\models (resource_dir on Windows is
           #    the folder of the exe) and accepts the file only if its size is exactly this (src-tauri/src/stt.rs).
@@ -351,6 +409,9 @@ jobs:
         run: |
           $helpers = @'
           # Helpers for the checks of the installed package. Written by the workflow, ASCII only.
+
+          # No progress bars: in the log of a build server they are only noise.
+          $global:ProgressPreference = 'SilentlyContinue'
 
           function Write-Section([string]$Text) {
             Write-Host ''
@@ -771,16 +832,35 @@ jobs:
           Export-Certificate -Cert $cert -FilePath $cer | Out-Null
           Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
           Write-Host 'the certificate is now trusted on this build server (LocalMachine\TrustedPeople)'
-          try {
-            Add-AppxPackage -Path $test
-          } catch {
-            Write-Host ('Add-AppxPackage failed: ' + $_.Exception.Message)
-            $activity = [regex]::Match($_.Exception.Message, '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
-            if ($activity.Success) {
-              try { Get-AppxLog -ActivityId $activity.Value | Select-Object -Last 40 | ForEach-Object { Write-Host ('  log: ' + $_.Message) } } catch { }
+          $ProgressPreference = 'SilentlyContinue'
+          $unlockKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          $unlock = Get-ItemProperty $unlockKey -ErrorAction SilentlyContinue
+          Write-Host ('sideloading on this build server: AllowAllTrustedApps=' + $unlock.AllowAllTrustedApps + ' AllowDevelopmentWithoutDevLicense=' + $unlock.AllowDevelopmentWithoutDevLicense + ' (empty means the Windows default)')
+          $installed = $false
+          foreach ($attempt in 1, 2) {
+            try {
+              Add-AppxPackage -Path $test
+              $installed = $true
+              break
+            } catch {
+              $message = $_.Exception.Message
+              Write-Host ('Add-AppxPackage failed (attempt ' + $attempt + '): ' + $message)
+              $activity = [regex]::Match($message, '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+              if ($activity.Success) {
+                try { Get-AppxLog -ActivityId $activity.Value | Select-Object -Last 40 | ForEach-Object { Write-Host ('  log: ' + $_.Message) } } catch { }
+              }
+              if ($attempt -eq 1 -and $message -match '(?i)0x80073CFF') {
+                # 0x80073CFF: this Windows does not allow installing packages from outside the Store (sideloading).
+                # That is a setting of the build server, not a fault of the package: switch it on and try once more.
+                Write-Host 'sideloading is switched off on this build server; switching it on (AllowAllTrustedApps=1) and trying again'
+                if (-not (Test-Path $unlockKey)) { New-Item -Path $unlockKey -Force | Out-Null }
+                Set-ItemProperty -Path $unlockKey -Name 'AllowAllTrustedApps' -Value 1 -Type DWord
+              } else {
+                throw
+              }
             }
-            throw
           }
+          if (-not $installed) { throw 'the test-signed package could not be installed' }
           $pkg = Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME
           if (-not $pkg) { throw 'the package is not installed' }
           Write-Host ('PackageFullName   : ' + $pkg.PackageFullName)
@@ -875,6 +955,11 @@ jobs:
             Write-Host ('app process : ' + (Get-ProcInfo $gui.Id))
             $webviews = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)
             Write-Host ('WebView2 processes running: ' + $webviews.Count + ', of which started by the app process: ' + @($webviews | Where-Object { $_.ParentProcessId -eq $gui.Id }).Count)
+            try {
+              $runtime = @($gui.Modules | Where-Object { $_.ModuleName -match '(?i)^(msvcp140|vcruntime140|concrt140|vcomp140)' })
+              if ($runtime.Count -eq 0) { Write-Host 'Visual C++ runtime DLLs loaded by the app process: none' }
+              foreach ($mod in $runtime) { Write-Host ('Visual C++ runtime DLL loaded by the app process: ' + $mod.FileName) }
+            } catch { Write-Host ('(the DLLs of the app process cannot be listed: ' + (ConvertTo-AsciiText $_.Exception.Message) + ')') }
             if ($state -ne 'window') { Write-Host '::warning::The app process is running but showed no window within 90 seconds.' }
           }
           $deadline = (Get-Date).AddSeconds(60)

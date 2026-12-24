@@ -17,6 +17,8 @@
     ilgam.exe                       the app (Tauri, built with the "store" feature)
     models\ggml-small-q5_1.bin      bundled dictation model (the app looks in [exe folder]\models)
     Assets\*.png, resources.pri     logos generated from src-tauri/icons/icon.png
+    msvcp140.dll, vcruntime140*.dll only while ilgam.exe still imports the Visual C++ runtime
+                                    (not needed once it is linked with +crt-static)
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
