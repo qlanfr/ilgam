@@ -98,8 +98,9 @@ function dueInfo(t) {
   if (t.status === 'done') return { text, cls: '' };
   if (days < 0) return { text: `${text} · ${tr('{d}일 지남', { d: -days })}`, cls: 'late' };
   if (days === 0) return { text: `${text} · ${tr('오늘')}`, cls: 'soon' };
-  if (days <= 3) return { text: `${text} · D-${days}`, cls: 'soon' };
-  return { text: `${text} · D-${days}`, cls: '' };
+  // 'D-3'은 한국에서만 통하는 표기라, 다른 언어에서는 '3 days left'처럼 풀어 쓴다(i18n.js).
+  const left = tr('D-{d}', { d: days });
+  return { text: `${text} · ${left}`, cls: days <= 3 ? 'soon' : '' };
 }
 
 // ---------- 데이터 ----------

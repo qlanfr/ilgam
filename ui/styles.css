@@ -147,6 +147,8 @@ textarea.input { resize: vertical; line-height: 1.6; }
 .card.dragging { opacity: .35; }
 .card-title { font-weight: 600; line-height: 1.4; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+/* 마감·담당자가 없는 카드는 빈 줄이 간격만 차지해 제목이 위로 쏠리므로 숨긴다. */
+.meta:empty { display: none; }
 .tag { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--sunken); font-size: 12px; white-space: nowrap; }
 .tag.high { background: var(--danger-soft); color: var(--danger); }
 .tag.low { color: var(--muted); }
