@@ -120,6 +120,7 @@ Releases에서 받은 빌드는 앱을 켤 때 GitHub에 새 버전이 있는지
 [Rust](https://rustup.rs), Node.js, 운영체제별 [Tauri 준비물](https://tauri.app/start/prerequisites/)이 필요합니다.
 
 ```sh
+bash scripts/get-vad-model.sh   # 한 번만: 이 컴퓨터용 받아쓰기의 말소리 감지 모델(0.9MB)
 cd src-tauri
 cargo test --lib
 cd ..
@@ -129,6 +130,8 @@ npx @tauri-apps/cli@2 build
 스토어용 빌드를 위한 Cargo 기능이 두 가지 있습니다. `store`는 앱 안의 자동 업데이트를 끄고(스토어가 업데이트합니다), `no-sponsor`는 후원 버튼을 숨깁니다. `npx @tauri-apps/cli@2 build --features store`처럼 넘깁니다.
 
 이 컴퓨터용 받아쓰기(whisper.cpp)를 함께 빌드하므로 CMake와 libclang(LLVM)이 필요합니다. Windows에서 PATH에 없으면 환경 변수 `CMAKE`, `LIBCLANG_PATH`로 위치를 알려 주면 됩니다.
+
+`scripts/get-vad-model.sh`는 앱에 함께 들어가는 작은 말소리 감지 모델을 내려받습니다. 이 모델이 있어야 조용한 구간이나 잡음을 받아쓰지 않습니다. 없어도 빌드는 되지만, 말이 없는 소리에서 Whisper가 글을 지어낼 수 있습니다.
 
 화면(`ui/`)은 빌드 단계가 없는 HTML·CSS·JavaScript이고, Rust 백엔드는 `src-tauri/src/`에 있습니다.
 
@@ -141,3 +144,5 @@ npx @tauri-apps/cli@2 build
 ## 라이선스
 
 [MIT](LICENSE)
+
+이 컴퓨터용 받아쓰기는 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)와 OpenAI의 Whisper 모델을 쓰고, 말소리는 [Silero VAD](https://github.com/snakers4/silero-vad)로 찾습니다. 셋 다 MIT 라이선스입니다.

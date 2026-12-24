@@ -15,3 +15,6 @@ src-tauri/embedded.provisionprofile
 
 # 스토어 빌드 때 내려받아 앱에 넣는 받아쓰기 모델
 src-tauri/resources/models/
+# 빌드 전에 scripts/get-vad-model.sh 로 받는 말소리 감지 모델
+src-tauri/resources/vad/*.bin
+src-tauri/resources/vad/*.part

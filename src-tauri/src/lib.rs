@@ -21,8 +21,8 @@ pub struct AppState {
     pub job: Mutex<Option<(String, Arc<AtomicBool>)>>,
     /// 이 컴퓨터에서 받아쓰는 모델 파일을 두는 폴더
     pub models: stt::ModelDirs,
-    /// 불러 둔 받아쓰기 모델 (모델 id, 컨텍스트). 한 번 불러오면 다음 조각부터 바로 쓴다.
-    pub whisper: Mutex<Option<(String, Arc<whisper_rs::WhisperContext>)>>,
+    /// 불러 둔 받아쓰기 모델 (모델 id, 엔진). 한 번 불러오면 다음 조각부터 바로 쓴다.
+    pub whisper: Mutex<Option<(String, Arc<stt::Engine>)>>,
     /// 내려받는 중인 모델 (모델 id, 취소 깃발)
     pub model_dl: Mutex<Option<(String, Arc<AtomicBool>)>>,
 }
@@ -510,7 +510,7 @@ async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, w
             Some(ctx) => ctx,
             None => {
                 let file = dirs.find(m).ok_or_else(|| NO_ENGINE.to_string())?;
-                Arc::new(stt::load(&file)?)
+                Arc::new(stt::load(&file, &dirs.user)?)
             }
         };
         let text = stt::transcribe(&ctx, samples, &lang)?;

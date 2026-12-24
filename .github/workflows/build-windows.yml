@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -21,6 +23,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: 말소리 감지 모델 받기
+        shell: bash
+        run: bash scripts/get-vad-model.sh
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib

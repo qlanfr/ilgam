@@ -28,6 +28,8 @@ jobs:
   build:
     runs-on: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
     timeout-minutes: 60
+    env:
+      ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -71,6 +73,9 @@ jobs:
           if [ -z "$APP_ID" ] || [ -z "$PKG_ID" ]; then echo "::error::앱 서명 인증서나 설치 파일 서명 인증서를 찾지 못했습니다."; exit 1; fi
           echo "APPLE_SIGNING_IDENTITY=$APP_ID" >> "$GITHUB_ENV"
           echo "PKG_SIGNING_IDENTITY=$PKG_ID" >> "$GITHUB_ENV"
+      - name: 말소리 감지 모델 받기
+        shell: bash
+        run: bash scripts/get-vad-model.sh
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib --features store,no-sponsor

@@ -120,11 +120,16 @@ Builds downloaded from Releases check GitHub for a newer version when the app st
 You need [Rust](https://rustup.rs), Node.js, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
 
 ```sh
+bash scripts/get-vad-model.sh   # once: speech detection model for on-device transcription (0.9 MB)
 cd src-tauri
 cargo test --lib
 cd ..
 npx @tauri-apps/cli@2 build
 ```
+
+On-device transcription builds whisper.cpp, so CMake and libclang (LLVM) are required. On Windows, if they are not on PATH, point to them with the `CMAKE` and `LIBCLANG_PATH` environment variables.
+
+`scripts/get-vad-model.sh` downloads a small speech detection model that is built into the app, so that silence and noise are not transcribed. The build works without it, but Whisper can then invent text for audio that has no speech in it.
 
 Two optional Cargo features change a build for app stores: `store` turns off the in-app updater (the store updates the app) and `no-sponsor` hides the sponsor button. Pass them like `npx @tauri-apps/cli@2 build --features store`.
 
@@ -136,8 +141,8 @@ To preview the interface in a browser with sample data, serve the `ui/` folder w
 
 All interface text lives in [ui/i18n.js](ui/i18n.js). The Korean source string is the key, followed by the English, Japanese and Chinese versions. Corrections are welcome.
 
-On-device transcription builds whisper.cpp, so CMake and libclang (LLVM) are required. On Windows, if they are not on PATH, point to them with the `CMAKE` and `LIBCLANG_PATH` environment variables.
-
 ## License
 
 [MIT](LICENSE)
+
+On-device transcription uses [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and OpenAI's Whisper models, and detects speech with [Silero VAD](https://github.com/snakers4/silero-vad). All three are MIT licensed.

@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
     timeout-minutes: 45
+    env:
+      ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,6 +25,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: 말소리 감지 모델 받기
+        shell: bash
+        run: bash scripts/get-vad-model.sh
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib
@@ -48,7 +53,16 @@ jobs:
             echo "::warning::한국어 음성(Yuna)이 이 빌드 서버에 없어 한국어 받아쓰기 시험을 건너뜁니다."
           fi
       - name: 앱 빌드
-        run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg
+        run: |
+          # dmg를 만들 때 가끔 "hdiutil: couldn't eject ... Resource busy"로 실패한다.
+          # 디스크 색인을 끄고, 그래도 실패하면 다시 시도한다(컴파일은 이미 끝나 있어 금방 끝난다).
+          sudo mdutil -a -i off >/dev/null 2>&1 || true
+          for attempt in 1 2 3; do
+            if npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "::warning::앱 빌드가 실패해 다시 시도합니다 ($attempt/3)."
+            sleep 30
+          done
       - name: 연결(MCP) 모드 확인
         run: |
           BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)
