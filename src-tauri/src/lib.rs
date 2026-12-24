@@ -1217,6 +1217,12 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore] // 시험 브랜치에서만: 설치된 패키지 안에서 실행해 별칭 경로를 본다
+    fn print_store_alias() {
+        println!("ALIAS=[{}]", store_alias().unwrap_or_default());
+    }
+
+    #[test]
     fn an_app_that_is_not_from_the_store_has_no_alias() {
         assert_eq!(store_alias(), None);
     }

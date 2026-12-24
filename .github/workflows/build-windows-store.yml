@@ -70,6 +70,22 @@ jobs:
       - name: 설치해서 연결(MCP) 모드 확인
         shell: powershell
         run: scripts/test-msix.ps1 -Msix (Get-Item msix-out/*.msix).FullName
+      - name: 시험용 - 패키지 안에서 별칭 경로 확인
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $lines = cmd.exe /d /c "cargo test --lib --features store --no-run --message-format=json --manifest-path src-tauri/Cargo.toml 2>nul"
+          $exe = $lines | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
+          Write-Host ('test program: ' + $exe)
+          $pkg = Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME
+          $out = Join-Path $env:RUNNER_TEMP 'alias.txt'
+          $cmdArgs = '/d /s /c ""' + $exe + '" --ignored --nocapture print_store_alias > "' + $out + '" 2>&1"'
+          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId 'Ilgam' -Command (Join-Path $env:SystemRoot 'System32\cmd.exe') -Args $cmdArgs -PreventBreakaway
+          $deadline = (Get-Date).AddSeconds(40)
+          do { Start-Sleep -Seconds 1; $text = Get-Content $out -Raw -ErrorAction SilentlyContinue } while ("$text" -notmatch 'test result' -and (Get-Date) -lt $deadline)
+          Write-Host $text
+          $want = 'ALIAS=[' + (Join-Path $env:LOCALAPPDATA ('Microsoft\WindowsApps\' + $pkg.PackageFamilyName + '\ilgam.exe')) + ']'
+          if ("$text".Contains($want)) { Write-Host ('OK alias: ' + $want) } else { Write-Host ('expected ' + $want); exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: ilgam-store-msix
