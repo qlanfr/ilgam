@@ -1,0 +1,76 @@
+# Microsoft Store에 올릴 MSIX 패키지를 만든다. Tauri는 MSIX를 만들지 못하므로 exe만 빌드하고
+# Windows SDK로 포장한다(scripts/pack-msix.ps1). 서명하지 않은 채 올리면 스토어가 서명한다.
+# 사용법: Actions → "윈도우 스토어(MSIX) 빌드" → Run workflow → 끝나면 Artifacts의 ilgam-store-msix
+#
+# Partner Center → Product management → Product identity의 값을 저장소 Variables에 넣는다(비밀값이 아니다).
+#   MSIX_IDENTITY_NAME            Package/Identity/Name
+#   MSIX_PUBLISHER                Package/Identity/Publisher (CN=으로 시작)
+#   MSIX_PUBLISHER_DISPLAY_NAME   Package/Properties/PublisherDisplayName
+#   MSIX_DISPLAY_NAME             예약한 제품 이름 (비우면 Ilgam)
+# 비어 있으면 아래 시험용 값으로 포장과 설치 시험만 한다. 그 파일은 Partner Center에 올릴 수 없다.
+name: 윈도우 스토어(MSIX) 빌드
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'Formicslab.Ilgam.Dev' }}
+  MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=IlgamDev' }}
+  MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'formicslab (test)' }}
+  MSIX_DISPLAY_NAME: ${{ vars.MSIX_DISPLAY_NAME || 'Ilgam' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          prefix-key: v1-portable  # release.yml과 같은 이유: 받아쓰기 엔진의 빌드 설정이 바뀌면 이 이름도 바꾼다
+      - name: 말소리 감지 모델 받기
+        shell: bash
+        run: bash scripts/get-vad-model.sh
+      - name: 단위 테스트
+        working-directory: src-tauri
+        run: cargo test --lib --features store
+      - name: 받아쓰기 모델 내려받기 (스토어판에는 앱에 넣는다)
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/models
+          curl -fL --retry 3 -o src-tauri/resources/models/ggml-small-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+          echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  src-tauri/resources/models/ggml-small-q5_1.bin" | sha256sum -c -
+      - name: 앱 빌드 (exe만, 스토어용)
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --no-bundle --features store
+      - name: 받아쓰기 엔진 빌드 설정 확인
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
+      - name: 실행 파일이 찾는 DLL 확인
+        shell: bash
+        run: python scripts/check-exe-imports.py src-tauri/target/release/ilgam.exe
+      - name: 포장
+        shell: powershell
+        run: |
+          scripts/pack-msix.ps1 -Out msix-out
+          if ($env:MSIX_IDENTITY_NAME -eq 'Formicslab.Ilgam.Dev') { Write-Host '::warning::MSIX_* variables are not set. This package has test values and cannot be uploaded to Partner Center.' }
+      - name: 설치해서 연결(MCP) 모드 확인
+        shell: powershell
+        run: scripts/test-msix.ps1 -Msix (Get-Item msix-out/*.msix).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ilgam-store-msix
+          path: msix-out/*.msix
+          if-no-files-found: error
+          compression-level: 0

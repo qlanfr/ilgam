@@ -469,9 +469,33 @@ struct AppInfo {
     exe: String,
 }
 
+/// 윈도우 스토어판(MSIX)의 실행 별칭. 실제 exe가 있는 폴더는 이름에 버전이 들어 있어 업데이트할 때마다 바뀐다.
+/// 그래서 Claude 앱에는 늘 같은 자리에 있는 이 별칭을 적게 한다. 스토어판이 아니면 None.
+#[cfg(windows)]
+fn store_alias() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFamilyName(len: *mut u32, name: *mut u16) -> i32;
+    }
+    let mut name = [0u16; 128]; // 이름은 64자를 넘지 않는다
+    let mut len = name.len() as u32;
+    // 패키지로 설치한 앱이 아니면 0이 아닌 값(APPMODEL_ERROR_NO_PACKAGE)이 온다.
+    if unsafe { GetCurrentPackageFamilyName(&mut len, name.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let family = String::from_utf16_lossy(&name[..(len as usize).saturating_sub(1)]); // len에는 끝의 0도 들어 있다
+    Some(format!(r"{}\Microsoft\WindowsApps\{family}\ilgam.exe", std::env::var("LOCALAPPDATA").ok()?))
+}
+#[cfg(not(windows))]
+fn store_alias() -> Option<String> {
+    None
+}
+
 #[tauri::command]
 fn app_info(app: AppHandle) -> AppInfo {
-    let exe = std::env::current_exe().ok().and_then(|p| p.to_str().map(|s| s.trim_start_matches(r"\\?\").to_string())).unwrap_or_default();
+    let exe = store_alias()
+        .or_else(|| std::env::current_exe().ok()?.to_str().map(|s| s.trim_start_matches(r"\\?\").to_string()))
+        .unwrap_or_default();
     AppInfo { version: app.package_info().version.to_string(), updater: UPDATER_ON, sponsor: !sponsor_url().is_empty(), exe }
 }
 
@@ -1191,6 +1215,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_that_is_not_from_the_store_has_no_alias() {
+        assert_eq!(store_alias(), None);
+    }
 
     #[test]
     fn speaker_labels_are_renamed_everywhere_but_longer_labels_are_kept() {
