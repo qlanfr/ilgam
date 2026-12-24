@@ -9,7 +9,8 @@ App Store Connect에 붙여넣을 내용입니다. 글자 수 제한은 Apple �
 | 기본 카테고리 | 생산성 (Productivity) |
 | 보조 카테고리 | 비즈니스 (Business) |
 | 가격 | 무료 |
-| 개인정보 처리방침 URL | https://formicslab.com/ilgam/privacy.html (qlanfr.github.io/ilgam/privacy.html 로 넘어감) |
+| 개인정보 처리방침 URL | https://formicslab.com/ilgam/privacy.html (회사 사이트에서 직접 제공) |
+| 배포 지역 | 중국 본토 제외 전체 (174개 국가·지역) |
 | 지원 URL | https://github.com/qlanfr/ilgam/issues |
 | 마케팅 URL (선택) | https://github.com/qlanfr/ilgam |
 | 저작권 | 2026 formicslab |
@@ -141,6 +142,27 @@ AI 기능을 쓰려면 Anthropic(Claude), OpenAI, Google(Gemini) 중 하나의 A
 
 ```
 첫 출시입니다.
+```
+
+## 업데이트 0.3.0: 새로운 기능 (What's New)
+
+0.2.0이 승인된 뒤 새 버전을 만들 때 "이 버전의 새로운 기능" 칸에 넣습니다(4000자 제한).
+Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연결이 되는 것을 확인한 뒤에만 넣습니다. 안 되면 그 두 줄을 빼고 올립니다.
+
+**영어**
+
+```
+- Dictation without an API key. Speech is turned into text on your Mac, and the audio never leaves it.
+- Hand off to the Claude app. Leave a note in Ilgam and the Claude app summarizes it and adds the tasks, with no API key.
+- Settings now has a "Connect to Claude app" section with setup text you can copy.
+```
+
+**한국어**
+
+```
+- API 키 없이 받아쓰기. 말소리를 내 Mac 안에서 글로 바꾸고, 소리는 밖으로 나가지 않습니다.
+- Claude 앱으로 넘기기. 글을 일감에 맡겨 두면 Claude 앱이 요약하고 할 일로 등록합니다. API 키가 필요 없습니다.
+- 설정에 "Claude 앱에 연결" 칸이 생겼습니다. 연결에 필요한 내용을 복사해 붙여넣을 수 있습니다.
 ```
 
 ## 앱 심사 정보
