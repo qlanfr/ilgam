@@ -4,6 +4,9 @@
 # 자동 업데이트: 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY(업데이트 서명 키)가 있으면 서명된 업데이트 파일과
 # latest.json도 함께 올린다. 설치된 앱은 게시된 최신 릴리스의 latest.json을 보고 새 버전을 알린다.
 # 비밀값이 없으면 설치 파일만 만들고, 그 릴리스는 자동 업데이트 대상이 되지 않는다.
+#
+# 맥 서명·공증: scripts/set-devid-secrets.sh로 Developer ID 인증서를 등록해 두면 서명하고 공증까지 받는다.
+# 등록하지 않았으면 서명 없이 빌드한다(처음 열 때 macOS 경고가 뜬다).
 name: 릴리스
 
 on:
@@ -62,6 +65,35 @@ jobs:
       - name: 말소리 감지 모델 받기
         shell: bash
         run: bash scripts/get-vad-model.sh
+      # 맥 서명·공증은 비밀값 다섯 개가 모두 있을 때만 한다. 하나라도 없으면 지금처럼 서명 없이 빌드한다.
+      # (if: 에서는 secrets를 직접 볼 수 없어서, 이 단계가 확인한 결과를 뒤 단계들이 본다.)
+      - name: 맥 서명 준비
+        id: macsign
+        if: runner.os == 'macOS'
+        env:
+          DEVID_CERT: ${{ secrets.DEVID_APP_CERT_P12 }}
+          DEVID_CERT_PASSWORD: ${{ secrets.DEVID_CERT_PASSWORD }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in DEVID_CERT DEVID_CERT_PASSWORD API_KEY_ID API_ISSUER API_KEY_P8; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::맥 서명 비밀값이 없어 서명·공증 없이 빌드합니다. 없는 값:$missing"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ( umask 077; printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8" )
+          # 20분 넘게 빌드하기 전에, 이 키로 공증 서비스에 들어갈 수 있는지 먼저 확인한다.
+          xcrun notarytool history --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" >/dev/null
+          # 권한 파일은 주석·CRLF·BOM이 없는 표준 XML이어야 한다(Apple 요구 사항). 빌드 서버에서 한 번 더 맞춘다.
+          plutil -convert xml1 src-tauri/Entitlements.plist
+          plutil -lint src-tauri/Entitlements.plist
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib
@@ -73,26 +105,61 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MAC_SIGN: ${{ steps.macsign.outputs.enabled }}
+          DEVID_CERT: ${{ steps.macsign.outputs.enabled == 'true' && secrets.DEVID_APP_CERT_P12 || '' }}
+          DEVID_CERT_PASSWORD: ${{ steps.macsign.outputs.enabled == 'true' && secrets.DEVID_CERT_PASSWORD || '' }}
+          API_KEY_ID: ${{ steps.macsign.outputs.enabled == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          API_ISSUER: ${{ steps.macsign.outputs.enabled == 'true' && secrets.APPLE_API_ISSUER || '' }}
         run: |
-          build() {
-            if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-              npx --yes @tauri-apps/cli@2 build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
-            else
-              npx --yes @tauri-apps/cli@2 build ${{ matrix.args }}
-            fi
-          }
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+          args=( ${{ matrix.args }} )
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            args+=( --config '{"bundle":{"createUpdaterArtifacts":true}}' )
+          else
             echo "::warning::업데이트 서명 키가 없어 자동 업데이트 파일 없이 빌드합니다."
+          fi
+          if [ "$MAC_SIGN" = true ]; then
+            # Tauri는 APPLE_* 변수가 빈 값으로라도 있으면 서명을 시도하다 실패한다. 그래서 여기서만 내보낸다.
+            # APPLE_CERTIFICATE를 주면 Tauri가 임시 키체인을 만들어 쓰고 지운다. 공증과 티켓 붙이기(.app)도 Tauri가 한다.
+            export APPLE_CERTIFICATE="$DEVID_CERT" APPLE_CERTIFICATE_PASSWORD="$DEVID_CERT_PASSWORD"
+            export APPLE_API_KEY="$API_KEY_ID" APPLE_API_ISSUER="$API_ISSUER" APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           fi
           # 맥에서 dmg를 만들 때 가끔 "hdiutil: couldn't eject ... Resource busy"로 실패한다.
           # 디스크 색인을 끄고, 그래도 실패하면 다시 시도한다(컴파일은 이미 끝나 있어 금방 끝난다).
           if [ "$RUNNER_OS" = "macOS" ]; then sudo mdutil -a -i off >/dev/null 2>&1 || true; fi
           for attempt in 1 2 3; do
-            if build; then break; fi
+            if npx --yes @tauri-apps/cli@2 build "${args[@]}"; then break; fi
             if [ "$attempt" = 3 ]; then exit 1; fi
             echo "::warning::앱 빌드가 실패해 다시 시도합니다 ($attempt/3)."
             sleep 30
           done
+      # Tauri는 .app만 공증하고 .dmg는 서명만 한다. 사용자가 내려받는 .dmg 자체도 공증해서 티켓을 붙인다.
+      - name: DMG 공증
+        if: steps.macsign.outputs.enabled == 'true'
+        env:
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          DMG="$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -1)"
+          [ -n "$DMG" ] || { echo "::error::.dmg 파일을 찾지 못했습니다."; exit 1; }
+          OUT="$RUNNER_TEMP/notary-dmg.out"
+          xcrun notarytool submit "$DMG" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" \
+            --wait --timeout 30m 2>&1 | tee "$OUT" || true
+          if ! grep -q 'status: Accepted' "$OUT"; then
+            id="$(awk '/^ *id: /{print $2; exit}' "$OUT")"
+            [ -z "$id" ] || xcrun notarytool log "$id" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" || true
+            echo "::error::DMG 공증이 승인되지 않았습니다."
+            exit 1
+          fi
+          # 승인 직후에는 티켓이 아직 퍼지지 않아 실패할 수 있어 몇 번 다시 해 본다.
+          for i in 1 2 3 4 5; do
+            xcrun stapler staple "$DMG" && break
+            [ "$i" -lt 5 ] || { echo "::error::DMG에 공증 티켓을 붙이지 못했습니다."; exit 1; }
+            sleep 20
+          done
+      - name: 맥 서명·공증 확인
+        if: steps.macsign.outputs.enabled == 'true'
+        run: bash scripts/check-mac-signature.sh src-tauri/target/universal-apple-darwin/release/bundle
       - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
         shell: bash
         run: bash scripts/check-whisper-build.sh
@@ -106,6 +173,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/check-exe-imports.py src-tauri/target/release/ilgam.exe
+      - name: 맥 공증 키 지우기
+        if: always() && runner.os == 'macOS'
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
       - name: 설치 파일 올리기
         shell: bash
         env:
