@@ -16,7 +16,8 @@
 #   (a) 실행 별칭(ilgam.exe)으로 연결(MCP) 모드가 도는지
 #   (b) ilgam.db가 실제로 어느 폴더에 생기는지
 #   (c) 다른 MSIX 앱 안에서 별칭을 실행해도 같은 자료를 보는지 (스토어판 Claude 앱을 흉내 낸다)
-#   (d) 보통 권한(Medium)으로 처음 실행해도 같은지, 설치판을 쓰던 PC에 깔면 자료가 이어지는지
+#   (d) 관리자 권한 없이(Medium) 처음 실행해도 같은지, 설치판(NSIS)과 한 PC에서 함께 쓰면 자료가 어디에 생기는지
+# 끝으로 스토어가 쓰는 검사 도구(Windows App Certification Kit)가 빌드 서버에 있으면 돌려 결과를 적는다(참고용).
 # 서명한 사본과 시험용 인증서는 빌드 서버 밖으로 나가지 않는다. 올라가는 것은 서명하지 않은 패키지와 기록뿐이다.
 name: 윈도우 스토어(MSIX) 빌드
 
@@ -92,6 +93,11 @@ jobs:
           $layout = Join-Path $root 'layout'
           $assets = Join-Path $layout 'Assets'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          # MakePri prints UTF-16, MakeAppx prints one line per file and empty lines in between; keep the log readable.
+          filter Format-ToolLine {
+            $t = ([string]$_ -replace "`0", '').Trim()
+            if ($t -and $t -notmatch '^Processing ".*\\Assets\\') { Write-Host ('  ' + $t) }
+          }
           New-Item -ItemType Directory -Force $assets, (Join-Path $layout 'models'), (Join-Path $root 'logs') | Out-Null
 
           # 1) Windows SDK tools (MakeAppx, MakePri, SignTool): the newest SDK on the build server.
@@ -324,7 +330,7 @@ jobs:
             New-Item -ItemType Directory -Force $priRoot | Out-Null
             Copy-Item $assets (Join-Path $priRoot 'Assets') -Recurse
             $priConfig = Join-Path $root 'priconfig.xml'
-            & $makepri createconfig /cf $priConfig /dq en-US /pv 10.0.0 /o | Out-Host
+            & $makepri createconfig /cf $priConfig /dq en-US /pv 10.0.0 /o | Format-ToolLine
             if ($LASTEXITCODE -ne 0) { throw ('makepri createconfig exit code ' + $LASTEXITCODE) }
             # createconfig asks for one .pri per language and scale (that is for bundles). This is a single
             # package, so that part is removed and everything goes into one resources.pri.
@@ -333,10 +339,10 @@ jobs:
             foreach ($node in @($cfg.SelectNodes('/resources/packaging'))) { [void]$node.ParentNode.RemoveChild($node) }
             $cfg.Save($priConfig)
             $pri = Join-Path $root 'resources.pri'
-            & $makepri new /pr $priRoot /cf $priConfig /mn $manifestPath /of $pri /o | Out-Host
+            & $makepri new /pr $priRoot /cf $priConfig /mn $manifestPath /of $pri /o | Format-ToolLine
             if ($LASTEXITCODE -ne 0) { throw ('makepri new exit code ' + $LASTEXITCODE) }
             $dump = Join-Path $root 'logs\resources.pri.xml'
-            & $makepri dump /if $pri /of $dump /o | Out-Host
+            & $makepri dump /if $pri /of $dump /o | Format-ToolLine
             if ($LASTEXITCODE -ne 0) { throw ('makepri dump exit code ' + $LASTEXITCODE) }
             $info = New-Object System.Xml.XmlDocument
             $info.Load($dump)
@@ -360,12 +366,12 @@ jobs:
           New-Item -ItemType Directory -Force $outDir | Out-Null
           $msix = Join-Path $outDir ('Ilgam_' + $msixVersion + '_x64.msix')
           $makeappx = Join-Path $tools 'makeappx.exe'
-          & $makeappx pack /o /h SHA256 /d $layout /p $msix | Out-Host
+          & $makeappx pack /o /h SHA256 /d $layout /p $msix | Format-ToolLine
           if ($LASTEXITCODE -ne 0 -and (Test-Path (Join-Path $layout 'resources.pri'))) {
             Write-Host '::warning::MakeAppx failed with resources.pri in the package. Packing again with the three plain logo files only.'
             foreach ($file in $qualified) { Remove-Item (Join-Path $assets $file) -Force -ErrorAction SilentlyContinue }
             Remove-Item (Join-Path $layout 'resources.pri') -Force
-            & $makeappx pack /o /h SHA256 /d $layout /p $msix | Out-Host
+            & $makeappx pack /o /h SHA256 /d $layout /p $msix | Format-ToolLine
           }
           if ($LASTEXITCODE -ne 0) { throw ('makeappx pack exit code ' + $LASTEXITCODE) }
 
@@ -412,6 +418,22 @@ jobs:
 
           # No progress bars: in the log of a build server they are only noise.
           $global:ProgressPreference = 'SilentlyContinue'
+
+          # When the console code page is UTF-8 (65001, as on the build server), .NET Framework puts a byte order
+          # mark into a redirected stdin pipe before anything is written to it. A program that reads JSON lines
+          # then gets the mark in front of the first message; no real MCP client sends one. With the console input
+          # encoding set to UTF-8 without the mark, .NET does not write it.
+          $global:StdinHasMark = $true
+          try {
+            if ([Console]::InputEncoding.GetPreamble().Length -gt 0) { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false) }
+            $global:StdinHasMark = ([Console]::InputEncoding.GetPreamble().Length -gt 0)
+          } catch { }
+
+          # MakeAppx prints one line per file and empty lines in between; keep the log readable.
+          filter Format-ToolLine {
+            $t = ([string]$_ -replace "`0", '').Trim()
+            if ($t -and $t -notmatch '^Processing ".*\\Assets\\') { Write-Host ('  ' + $t) }
+          }
 
           function Write-Section([string]$Text) {
             Write-Host ''
@@ -653,8 +675,9 @@ jobs:
               $r.Started = $true
               $outTask = $p.StandardOutput.ReadToEndAsync()
               $errTask = $p.StandardError.ReadToEndAsync()
-              # The bytes go straight to the pipe: the StreamWriter of .NET could add a byte order mark.
-              $bytes = [System.Text.Encoding]::UTF8.GetBytes((($Lines -join "`n") + "`n"))
+              # The bytes go straight to the pipe. If .NET has put a byte order mark into the pipe all the same
+              # (see StdinHasMark above), an empty line comes first, so that the mark is on a line of its own.
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes(($(if ($global:StdinHasMark) { "`n" } else { '' }) + ($Lines -join "`n") + "`n"))
               $stdin = $p.StandardInput.BaseStream
               $stdin.Write($bytes, 0, $bytes.Length)
               $stdin.Flush()
@@ -684,6 +707,7 @@ jobs:
             if (-not $R.Started) { Write-Host ('[' + $Label + '] NOT STARTED: ' + (ConvertTo-AsciiText $R.Error)); return }
             Write-Host ('[' + $Label + '] process: ' + $R.Info)
             Write-Host ('[' + $Label + '] ended  : exit code ' + $R.ExitCode + ', timed out ' + $R.TimedOut + $(if ($R.Error) { ', error ' + (ConvertTo-AsciiText $R.Error) } else { '' }))
+            if ($global:StdinHasMark) { Write-Host ('[' + $Label + '] note   : .NET sent a byte order mark as the first line of stdin; a "Parse error" answer with id null belongs to that line, not to a message') }
             Write-Lines ('[' + $Label + '] stdout : ') $R.StdOut 1200
             if ($R.StdErr) { Write-Lines ('[' + $Label + '] stderr : ') $R.StdErr 1200 }
           }
@@ -900,6 +924,7 @@ jobs:
           Write-Host ('this script   : ' + (Get-ProcInfo $PID))
           $wv = Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
           Write-Host ('WebView2      : ' + $(if ($wv) { $wv.pv } else { 'not found in the registry' }))
+          Write-Host ('stdin pipes   : console input code page ' + [Console]::InputEncoding.CodePage + ', a byte order mark is sent first: ' + $global:StdinHasMark)
 
           Write-Section 'the app execution alias'
           foreach ($path in @($aliasOnPath, $alias)) {
@@ -933,8 +958,9 @@ jobs:
             Write-Lines 'diag stderr : ' (Read-TextFile (Join-Path $logs 'diag.stderr.txt')) 600
             throw 'ilgam.exe --mcp did not answer tools/list through the app execution alias'
           }
-          $server = $first.Replies['1'].result.serverInfo
-          Write-Host ('CHECK a1: initialize answered: server ' + $server.name + ' ' + $server.version + ', protocol ' + $first.Replies['1'].result.protocolVersion)
+          $init = $first.Replies['1']
+          if ($null -eq $init -or $null -eq $init.result -or $null -eq $init.result.serverInfo) { throw 'ilgam.exe --mcp did not answer initialize through the app execution alias' }
+          Write-Host ('CHECK a1: initialize answered: server "' + $init.result.serverInfo.name + '" version ' + $init.result.serverInfo.version + ', protocol ' + $init.result.protocolVersion)
           Write-Host ('CHECK a1: list_tasks before the app was ever opened: ' + (Format-Listing (Get-Listing $first.Replies '4')))
           Write-Host ('ilgam.db after : ' + (Get-DbState))
           $dbByMcp = Test-Db
@@ -1228,9 +1254,9 @@ jobs:
               try {
                 $manifest = $head + "`n" + $(if ($withDirect) { $direct + "`n" } else { '' }) + $tail + "`n"
                 [System.IO.File]::WriteAllText((Join-Path $hostLayout 'AppxManifest.xml'), $manifest, (New-Object System.Text.UTF8Encoding($false)))
-                & (Join-Path $env:SDK_TOOLS 'makeappx.exe') pack /o /h SHA256 /d $hostLayout /p $hostMsix | Out-Host
+                & (Join-Path $env:SDK_TOOLS 'makeappx.exe') pack /o /h SHA256 /d $hostLayout /p $hostMsix | Format-ToolLine
                 if ($LASTEXITCODE -ne 0) { throw ('makeappx pack exit code ' + $LASTEXITCODE) }
-                & (Join-Path $env:SDK_TOOLS 'signtool.exe') sign /fd SHA256 /sha1 $env:TEST_CERT_THUMBPRINT $hostMsix | Out-Host
+                & (Join-Path $env:SDK_TOOLS 'signtool.exe') sign /fd SHA256 /sha1 $env:TEST_CERT_THUMBPRINT $hostMsix | Format-ToolLine
                 if ($LASTEXITCODE -ne 0) { throw ('signtool exit code ' + $LASTEXITCODE) }
                 Add-AppxPackage -Path $hostMsix
                 $hostPkg = Get-AppxPackage -Name $hostName
@@ -1268,11 +1294,11 @@ jobs:
               $probes['direct-exe'] = Invoke-HostProbe 'direct-exe' $hostDirect $ilgamExe ($prefix + 'c-direct-exe')
             }
 
-            Write-Section '(c4) from outside every package: start the EXE PATH in the install folder with --mcp'
-            $unpackagedTag = $prefix + 'c-unpackaged-exe'
+            Write-Section '(c4) from outside every package: start the EXE PATH in the install folder with --mcp (elevated, as this script is)'
+            $unpackagedTag = $prefix + 'c-outside-exe-path'
             $unpackaged = Invoke-Mcp -Exe $ilgamExe -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix), (New-AddCall 3 $unpackagedTag)) -TimeoutSec 30
-            Show-Mcp 'unpackaged-exe' $unpackaged
-            Write-Host ('[unpackaged-exe] CHECK: tasks this process could list: ' + (Format-Listing (Get-Listing $unpackaged.Replies '4')))
+            Show-Mcp 'outside-exe-path' $unpackaged
+            Write-Host ('[outside-exe-path] CHECK: tasks this process could list: ' + (Format-Listing (Get-Listing $unpackaged.Replies '4')))
 
             Write-Section '(c5) afterwards, from outside: which of the tasks are in the database of the packaged app'
             $after = Invoke-Mcp -Exe $ilgamAlias -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix))
@@ -1298,14 +1324,16 @@ jobs:
             $where = $(if ((Test-Path -LiteralPath (Join-Path $privateIlgam 'ilgam.db')) -and -not (Test-Path -LiteralPath (Join-Path $realIlgam 'ilgam.db'))) { 'the package private store of Ilgam' } elseif (Test-Path -LiteralPath (Join-Path $realIlgam 'ilgam.db')) { 'the real AppData (so every process sees it, and this probe cannot tell the two cases apart)' } else { 'an unknown place' })
             $hostVirtualized = (Test-Path -LiteralPath (Join-Path $markerHost 'by-host-classic-alias.txt'))
             $ownTag = $prefix + 'c-classic-alias'
+            $ranAs = [regex]::Match([string]($main.Children | Select-Object -First 1), 'package=(\S+)').Groups[1].Value
+            $identity = $(if ($ranAs -match '^[\w.-]+_[\d.]+_') { ' The ilgam.exe process it started had the package identity ' + $ranAs + '.' } else { '' })
             if (-not $main.Started) {
               $result = 'RESULT: NOT TESTED - the second packaged app could not be started: ' + (ConvertTo-AsciiText $main.Error)
             } elseif (-not $listing.Answered) {
               $result = 'RESULT: FAILED - ilgam.exe --mcp, started through the alias from inside the second packaged app (' + $hostPkg.PackageFullName + '), gave no usable answer. See the [classic-alias] lines.'
             } elseif ($listing.Titles -contains $tagA) {
-              $result = 'RESULT: SAME DATABASE - ilgam.exe --mcp, started through the alias from inside the second packaged app (' + $hostPkg.PackageFullName + '), listed the task "' + $tagA + '" that was added from outside in (a), and the task it added itself was ' + $(if ($afterListing.Titles -contains $ownTag) { 'visible' } else { 'NOT visible' }) + ' from outside afterwards. The database of Ilgam is in ' + $where + '. Files written by the second app itself were redirected to its own package store: ' + $hostVirtualized + '.'
+              $result = 'RESULT: SAME DATABASE - ilgam.exe --mcp, started through the alias from inside the second packaged app (' + $hostPkg.PackageFullName + '), listed the task "' + $tagA + '" that was added from outside in (a), and the task it added itself was ' + $(if ($afterListing.Titles -contains $ownTag) { 'visible' } else { 'NOT visible' }) + ' from outside afterwards. The database of Ilgam is in ' + $where + '. Files written by the second app itself were redirected to its own package store: ' + $hostVirtualized + '.' + $identity
             } else {
-              $result = 'RESULT: DIFFERENT DATABASE - ilgam.exe --mcp, started through the alias from inside the second packaged app (' + $hostPkg.PackageFullName + '), did NOT list the task "' + $tagA + '" that was added from outside in (a); it listed: ' + (Format-Listing $listing) + '. The database of Ilgam is in ' + $where + '.'
+              $result = 'RESULT: DIFFERENT DATABASE - ilgam.exe --mcp, started through the alias from inside the second packaged app (' + $hostPkg.PackageFullName + '), did NOT list the task "' + $tagA + '" that was added from outside in (a); it listed: ' + (Format-Listing $listing) + '. The database of Ilgam is in ' + $where + '.' + $identity
             }
             foreach ($name in $probes.Keys) {
               if ($name -eq 'classic-alias') { continue }
@@ -1313,7 +1341,7 @@ jobs:
               Write-Host ('DETAIL ' + $name + ': ' + $(if (-not $probes[$name].Started) { 'the host did not start' } elseif (-not $l.Answered) { 'no usable answer' } elseif ($l.Titles -contains $tagA) { 'saw the task from (a): same database' } else { 'did not see the task from (a): different database' }) + '; its own task visible from outside afterwards: ' + ($afterListing.Titles -contains $probes[$name].Tag))
             }
             $l = Get-Listing $unpackaged.Replies '4'
-            Write-Host ('DETAIL unpackaged-exe: ' + $(if (-not $unpackaged.Started) { 'could not be started: ' + (ConvertTo-AsciiText $unpackaged.Error) } elseif (-not $l.Answered) { 'no usable answer' } elseif ($l.Titles -contains $tagA) { 'saw the task from (a): same database' } else { 'did not see the task from (a): different database' }) + '; its own task visible from outside afterwards: ' + ($afterListing.Titles -contains $unpackagedTag))
+            Write-Host ('DETAIL outside-exe-path: ' + $(if (-not $unpackaged.Started) { 'could not be started: ' + (ConvertTo-AsciiText $unpackaged.Error) } elseif (-not $l.Answered) { 'no usable answer' } elseif ($l.Titles -contains $tagA) { 'saw the task from (a): same database' } else { 'did not see the task from (a): different database' }) + '; its own task visible from outside afterwards: ' + ($afterListing.Titles -contains $unpackagedTag))
           } catch {
             $result = 'RESULT: NOT TESTED - the probe stopped: ' + (ConvertTo-AsciiText $_.Exception.Message)
             Write-Host $_.ScriptStackTrace
@@ -1339,6 +1367,7 @@ jobs:
             $cts = New-Object System.Threading.CancellationTokenSource
             $cts.CancelAfter(20000)
             try {
+              $ws.Options.Proxy = $null
               $ws.ConnectAsync([Uri]$Url, $cts.Token).GetAwaiter().GetResult()
               $request = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Expression; awaitPromise = $true; returnByValue = $true } } | ConvertTo-Json -Compress -Depth 5
               $bytes = [System.Text.Encoding]::UTF8.GetBytes($request)
@@ -1363,21 +1392,56 @@ jobs:
             }
           }
 
+          # The list of pages that the debugging port offers. No system proxy: looking for one can take longer
+          # than the time limit of the request.
+          function Get-PageTarget([int]$Port) {
+            $request = [System.Net.HttpWebRequest]::Create('http://127.0.0.1:' + $Port + '/json/list')
+            $request.Proxy = $null
+            $request.Timeout = 4000
+            $response = $request.GetResponse()
+            try {
+              $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+              $text = $reader.ReadToEnd()
+            } finally { $response.Close() }
+            $list = $text | ConvertFrom-Json
+            return (@($list | Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl }) | Select-Object -First 1)
+          }
+
           Write-Section 'ask the running app window (WebView2 remote debugging, only for this check)'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=' + $port + ' --remote-allow-origins=*'
+          # The switch reaches WebView2 in two ways: the environment variable that the app process inherits, and
+          # the per-app policy value in the registry of this build server. Both are removed again below.
+          $browserArgs = '--remote-debugging-port=' + $port + ' --remote-allow-origins=*'
+          $policyKey = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $policyNames = @('ilgam.exe', ($env:MSIX_PFN + '!Ilgam'))
+          try {
+            if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }
+            foreach ($name in $policyNames) { Set-ItemProperty -Path $policyKey -Name $name -Value $browserArgs }
+          } catch { Write-Host ('(the WebView2 policy value could not be written: ' + (ConvertTo-AsciiText $_.Exception.Message) + ')') }
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $browserArgs
           $gui = Start-Detached $alias
           Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
           try {
             $target = $null
-            $deadline = (Get-Date).AddSeconds(90)
+            $lastError = '(none)'
+            $deadline = (Get-Date).AddSeconds(60)
             while (-not $target -and (Get-Date) -lt $deadline) {
-              try {
-                $list = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/json/list') -TimeoutSec 3
-                $target = @($list | Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl }) | Select-Object -First 1
-              } catch { }
+              try { $target = Get-PageTarget $port } catch { $lastError = $_.Exception.Message }
               if (-not $target) { Start-Sleep -Milliseconds 700 }
             }
-            if (-not $target) { throw 'the debugging port of the app window did not answer within 90 seconds' }
+            if (-not $target) {
+              Write-Host ('the debugging port did not answer; the last error was: ' + (ConvertTo-AsciiText $lastError))
+              Write-Host ('app process  : ' + (Get-ProcInfo $gui.Id))
+              foreach ($w in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue)) {
+                $line = [string]$w.CommandLine
+                $kind = [regex]::Match($line, '--type=([\w-]+)').Groups[1].Value
+                Write-Host ('  WebView2 process pid=' + $w.ProcessId + ' parent=' + $w.ParentProcessId + ' kind=' + $(if ($kind) { $kind } else { 'browser' }) + ' ; the debugging switch is on its command line: ' + ($line -match 'remote-debugging-port'))
+                if (-not $kind) { Write-Lines '    command line: ' $line 1500 }
+              }
+              try {
+                Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | ForEach-Object { Write-Host ('  port ' + $port + ' is open, owned by pid ' + $_.OwningProcess) }
+              } catch { Write-Host ('  no program listens on port ' + $port) }
+              throw 'the debugging port of the app window did not answer within 60 seconds'
+            }
             Write-Host ('page         : ' + $target.url)
             Write-Host ('app process  : ' + (Get-ProcInfo $gui.Id))
             $deadline = (Get-Date).AddSeconds(30)
@@ -1400,15 +1464,16 @@ jobs:
             Add-Summary ('(app window) Exe path the app shows for the Claude connection today: ' + $info.exe)
           } finally {
             Write-Host ('app window closed: ' + (Stop-App $gui))
+            foreach ($name in $policyNames) { Remove-ItemProperty -Path $policyKey -Name $name -ErrorAction SilentlyContinue }
           }
           exit 0
 
-      # 빌드 서버는 모든 것을 관리자 권한(High)으로 돌린다. 보통 PC의 프로그램은 보통 권한(Medium)으로 돌므로
-      # 그 권한으로도 같은 결과인지 보고, 설치판(NSIS)을 쓰던 PC에 스토어판을 깔았을 때 자료가 이어지는지도 본다.
-      - name: (d) 보통 권한으로 처음 실행할 때, 그리고 설치판을 쓰던 PC에 설치할 때
+      # 빌드 서버는 모든 것을 관리자 권한(High)으로 돌린다. 보통 PC의 프로그램은 관리자 권한 없이(Medium) 돌므로
+      # 그렇게 실행해도 같은 결과인지 보고, 설치판(NSIS)과 스토어판을 한 PC에서 함께 쓸 때 자료가 어디에 생기는지도 본다.
+      - name: (d) 관리자 권한 없이 처음 실행할 때, 그리고 설치판과 함께 쓸 때
         if: ${{ !cancelled() && env.MSIX_PFN != '' }}
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 12
         shell: powershell
         run: |
           . (Join-Path $env:RUNNER_TEMP 'msix\ci-helpers.ps1')
@@ -1434,9 +1499,13 @@ jobs:
           function Remove-Ilgam {
             Get-Process -Name ilgam -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
             Start-Sleep -Seconds 1
+            Write-Host ('before the package is removed: ilgam.db in the package store: ' + (Test-Path -LiteralPath (Join-Path $private 'ilgam.db')) + ' ; in the real AppData folder: ' + (Test-Path -LiteralPath (Join-Path $real 'ilgam.db')))
             Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME | Remove-AppxPackage
-            if (Test-Path -LiteralPath $real) { Remove-Item -LiteralPath $real -Recurse -Force }
-            Write-Host ('removed. package installed: ' + [bool](Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME) + ' ; package store exists: ' + (Test-Path -LiteralPath $packageStore) + ' ; real data folder exists: ' + (Test-Path -LiteralPath $real))
+            Write-Host ('after the package was removed : package installed: ' + [bool](Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME) + ' ; package store exists: ' + (Test-Path -LiteralPath $packageStore) + ' ; ilgam.db in the real AppData folder: ' + (Test-Path -LiteralPath (Join-Path $real 'ilgam.db')))
+            if (Test-Path -LiteralPath $real) {
+              Remove-Item -LiteralPath $real -Recurse -Force
+              Write-Host 'this script deleted the real data folder, to start the next check from an empty PC'
+            }
           }
 
           function Get-DbPlace {
@@ -1448,9 +1517,15 @@ jobs:
             return 'neither place'
           }
 
-          # Runs a batch file at medium integrity. "runas /trustlevel:0x20000" starts a program with the token of
-          # a standard user (medium integrity, Administrators group switched off), like a normal desktop program.
-          function Invoke-AtMedium([string]$Dir, [string[]]$Batch) {
+          # Runs a batch file the way a normal desktop program runs. This script itself runs elevated (high
+          # integrity, all administrator rights), which no normal program does. Two ways are tried:
+          #   1. a scheduled task with run level "Limited": the task service starts it with the filtered token that
+          #      Windows gives the programs of an administrator who did not choose "Run as administrator"
+          #      (medium integrity, Administrators group switched off);
+          #   2. "runas /trustlevel:0x20000" (Administrators group switched off; the integrity level can stay high).
+          # The batch file prints its own integrity level and groups and tries a command that only works with
+          # administrator rights (fltmc), so the log shows what was really tested.
+          function Invoke-AsNormalProgram([string]$Dir, [string[]]$Batch) {
             $bat = Join-Path $Dir 'probe.cmd'
             $run = Join-Path $Dir 'run.cmd'
             $log = Join-Path $Dir 'batch.log'
@@ -1458,35 +1533,69 @@ jobs:
             & icacls.exe $Dir /grant ('*' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value + ':(OI)(CI)F') | Out-Null
             [System.IO.File]::WriteAllText($bat, (($Batch -join "`r`n") + "`r`n"), $ascii)
             [System.IO.File]::WriteAllText($run, ('@call "' + $bat + '" > "' + $log + '" 2>&1' + "`r`n" + '@echo done> "' + $done + '"' + "`r`n"), $ascii)
-            $r = [ordered]@{ Started = $false; Note = ''; Seen = @(); TimedOut = $false; Log = '' }
-            if ($run -match '\s') { $r.Note = 'the path of the batch file has a space in it'; return [pscustomobject]$r }
-            foreach ($extra in '/machine:amd64 ', '') {
-              try {
-                $psi = New-Object System.Diagnostics.ProcessStartInfo
-                $psi.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
-                $psi.Arguments = '/trustlevel:0x20000 ' + $extra + '"' + $cmdExe + ' /d /c ' + $run + '"'
-                $psi.UseShellExecute = $false
-                $psi.CreateNoWindow = $true
-                $psi.RedirectStandardOutput = $true
-                $psi.RedirectStandardError = $true
-                $p = [System.Diagnostics.Process]::Start($psi)
-                $o = $p.StandardOutput.ReadToEndAsync()
-                $e = $p.StandardError.ReadToEndAsync()
-                if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch { } }
-                $text = ''
-                if ($o.Wait(2000)) { $text += $o.Result }
-                if ($e.Wait(2000)) { $text += ' ' + $e.Result }
-                $r.Note = 'runas.exe ' + $psi.Arguments + ' -> exit code ' + $(if ($p.HasExited) { $p.ExitCode } else { '(none)' }) + ' ' + (ConvertTo-AsciiText ($text -replace '\s+', ' ').Trim())
-                if ($p.HasExited -and $p.ExitCode -eq 0) { $r.Started = $true; break }
-                Write-Host $r.Note
-              } catch {
-                $r.Note = 'runas.exe could not be started: ' + (ConvertTo-AsciiText $_.Exception.Message)
-                Write-Host $r.Note
+            $r = [ordered]@{ Started = $false; How = ''; Notes = @(); Seen = @(); TimedOut = $false; Log = ''; Level = ''; Admin = '' }
+            if ($run -match '\s') { $r.Notes += 'the path of the batch file has a space in it'; return [pscustomobject]$r }
+            $seen = [ordered]@{}
+
+            $taskName = 'IlgamCiNormalProgram'
+            try {
+              $action = New-ScheduledTaskAction -Execute $cmdExe -Argument ('/d /c ' + $run)
+              $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+              Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Force | Out-Null
+              Start-ScheduledTask -TaskName $taskName
+              $deadline = (Get-Date).AddSeconds(25)
+              while (-not (Test-Path -LiteralPath $log) -and (Get-Date) -lt $deadline) {
+                Add-IlgamProcesses $seen
+                Start-Sleep -Milliseconds 200
+              }
+              if (Test-Path -LiteralPath $log) {
+                $r.Started = $true
+                $r.How = 'a scheduled task with run level Limited'
+              } else {
+                $info = Get-ScheduledTaskInfo -TaskName $taskName
+                $r.Notes += ('the scheduled task did not start the batch file within 25 seconds (state ' + (Get-ScheduledTask -TaskName $taskName).State + ', last task result 0x' + ('{0:X}' -f [int64]$info.LastTaskResult) + ')')
+              }
+            } catch {
+              $r.Notes += ('scheduled task: ' + (ConvertTo-AsciiText $_.Exception.Message))
+            }
+            if (-not $r.Started) {
+              # It must not start later, while the second way is running.
+              try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
+              try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop } catch { }
+              if (Test-Path -LiteralPath $log) { $r.Started = $true; $r.How = 'a scheduled task with run level Limited' }
+            }
+
+            if (-not $r.Started) {
+              foreach ($extra in '/machine:amd64 ', '') {
+                try {
+                  $psi = New-Object System.Diagnostics.ProcessStartInfo
+                  $psi.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
+                  $psi.Arguments = '/trustlevel:0x20000 ' + $extra + '"' + $cmdExe + ' /d /c ' + $run + '"'
+                  $psi.UseShellExecute = $false
+                  $psi.CreateNoWindow = $true
+                  $psi.RedirectStandardOutput = $true
+                  $psi.RedirectStandardError = $true
+                  $p = [System.Diagnostics.Process]::Start($psi)
+                  $o = $p.StandardOutput.ReadToEndAsync()
+                  $e = $p.StandardError.ReadToEndAsync()
+                  if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch { } }
+                  $text = ''
+                  if ($o.Wait(2000)) { $text += $o.Result }
+                  if ($e.Wait(2000)) { $text += ' ' + $e.Result }
+                  if ($p.HasExited -and $p.ExitCode -eq 0) {
+                    $r.Started = $true
+                    $r.How = 'runas /trustlevel:0x20000'
+                    break
+                  }
+                  $r.Notes += ('runas.exe ' + $psi.Arguments + ' -> exit code ' + $(if ($p.HasExited) { $p.ExitCode } else { '(none)' }) + ' ' + (ConvertTo-AsciiText ($text -replace '\s+', ' ').Trim()))
+                } catch {
+                  $r.Notes += ('runas.exe could not be started: ' + (ConvertTo-AsciiText $_.Exception.Message))
+                }
               }
             }
+
             if ($r.Started) {
-              $seen = [ordered]@{}
-              $deadline = (Get-Date).AddSeconds(120)
+              $deadline = (Get-Date).AddSeconds(150)
               while (-not (Test-Path -LiteralPath $done) -and (Get-Date) -lt $deadline) {
                 Add-IlgamProcesses $seen
                 Start-Sleep -Milliseconds 200
@@ -1495,23 +1604,36 @@ jobs:
               $r.Seen = @($seen.Values)
               Get-Process -Name ilgam -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
             }
+            try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
+            try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop } catch { }
             $r.Log = Read-TextFile $log
+            $r.Level = [regex]::Match($r.Log, 'Mandatory Label\\(\w+) Mandatory Level').Groups[1].Value
+            $r.Admin = [regex]::Match($r.Log, 'administrator rights: (YES|NO)').Groups[1].Value
             return [pscustomobject]$r
           }
 
-          Write-Section '(d1) a PC that never had the app: the first start happens at MEDIUM integrity'
+          Write-Section '(d1) a PC that never had the app: the first start is made by a normal program, without administrator rights'
           Remove-Ilgam
           Add-AppxPackage -Path $testMsix
-          $dir = Join-Path $logs 'medium-first-start'
+          $installDir = (Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME).InstallLocation
+          $dir = Join-Path $logs 'normal-program'
           New-Item -ItemType Directory -Force $dir | Out-Null
-          $tag1 = $prefix + 'd-medium-alias'
-          $tag2 = $prefix + 'd-medium-host-alias'
-          [System.IO.File]::WriteAllText((Join-Path $dir 'request1.jsonl'), ((@($McpInit, $McpReady, (New-ListCall 4 $prefix), (New-AddCall 3 $tag1)) -join "`n") + "`n"), $ascii)
-          [System.IO.File]::WriteAllText((Join-Path $dir 'request2.jsonl'), ((@($McpInit, $McpReady, (New-ListCall 4 $prefix), (New-AddCall 3 $tag2)) -join "`n") + "`n"), $ascii)
+          $tag1 = $prefix + 'd-normal-alias'
+          $tag2 = $prefix + 'd-normal-host-alias'
+          $tag3 = $prefix + 'd-normal-exe-path'
+          $n = 0
+          foreach ($t in @($tag1, $tag2, $tag3)) {
+            $n++
+            [System.IO.File]::WriteAllText((Join-Path $dir ('request' + $n + '.jsonl')), ((@($McpInit, $McpReady, (New-ListCall 4 $prefix), (New-AddCall 3 $t)) -join "`n") + "`n"), $ascii)
+          }
+          # One batch line: "<Target> --mcp" with the request file on stdin (kept open for a few seconds) and files on stdout and stderr.
+          function New-ProbeLine([int]$Number, [string]$Target) {
+            return ('(type "' + (Join-Path $dir ('request' + $Number + '.jsonl')) + '" & ' + $BatPing + ' -n 7 127.0.0.1 > nul) | "' + $Target + '" --mcp > "' + (Join-Path $dir ('stdout' + $Number + '.txt')) + '" 2> "' + (Join-Path $dir ('stderr' + $Number + '.txt')) + '"')
+          }
           $inner = @(
             '@echo off',
             ($BatGroups + '"Mandatory Label" > "' + (Join-Path $dir 'inner.log') + '" 2>&1'),
-            ('(type "' + (Join-Path $dir 'request2.jsonl') + '" & ' + $BatPing + ' -n 7 127.0.0.1 > nul) | "' + $alias + '" --mcp > "' + (Join-Path $dir 'stdout2.txt') + '" 2> "' + (Join-Path $dir 'stderr2.txt') + '"'),
+            (New-ProbeLine 2 $alias),
             ('echo exit code %ERRORLEVEL% >> "' + (Join-Path $dir 'inner.log') + '"')
           )
           [System.IO.File]::WriteAllText((Join-Path $dir 'inner.cmd'), (($inner -join "`r`n") + "`r`n"), $ascii)
@@ -1520,8 +1642,9 @@ jobs:
             'echo this batch file runs with:',
             ($BatGroups + '"Mandatory Label"'),
             ($BatGroups + '"Administrators"'),
+            '"%SystemRoot%\System32\fltmc.exe" > nul 2>&1 && (echo administrator rights: YES) || (echo administrator rights: NO)',
             'echo 1. the Ilgam alias, started from a normal program',
-            ('(type "' + (Join-Path $dir 'request1.jsonl') + '" & ' + $BatPing + ' -n 7 127.0.0.1 > nul) | "' + $alias + '" --mcp > "' + (Join-Path $dir 'stdout1.txt') + '" 2> "' + (Join-Path $dir 'stderr1.txt') + '"'),
+            (New-ProbeLine 1 $alias),
             'echo exit code %ERRORLEVEL%'
           )
           if ($hostAlias) {
@@ -1529,35 +1652,62 @@ jobs:
             $batch += ('"' + $hostAlias + '" /d /c ' + (Join-Path $dir 'inner.cmd'))
             $batch += 'echo exit code %ERRORLEVEL%'
           }
-          $m = Invoke-AtMedium $dir $batch
-          Write-Host ('start       : ' + $m.Note)
+          $batch += 'echo 3. the exe in the install folder, started by its full path (the path the app shows for the Claude connection today)'
+          $batch += (New-ProbeLine 3 (Join-Path $installDir 'ilgam.exe'))
+          $batch += 'echo exit code %ERRORLEVEL%'
+
+          $m = Invoke-AsNormalProgram $dir $batch
+          foreach ($note in $m.Notes) { Write-Host ('note        : ' + $note) }
+          Write-Host ('started by  : ' + $(if ($m.Started) { $m.How } else { '(could not be started)' }))
           foreach ($s in $m.Seen) { Write-Host ('ilgam process seen: ' + $s) }
-          if ($m.TimedOut) { Write-Host 'the batch file did not finish within 120 seconds' }
+          if ($m.TimedOut) { Write-Host 'the batch file did not finish within 150 seconds' }
           Write-Lines 'batch log   : ' $m.Log
           Write-Lines 'inner log   : ' (Read-TextFile (Join-Path $dir 'inner.log'))
-          foreach ($n in '1', '2') {
-            Write-Lines ('mcp stdout ' + $n + ': ') (Read-TextFile (Join-Path $dir ('stdout' + $n + '.txt'))) 1200
-            Write-Lines ('mcp stderr ' + $n + ': ') (Read-TextFile (Join-Path $dir ('stderr' + $n + '.txt'))) 1200
+          foreach ($number in '1', '2', '3') {
+            Write-Lines ('mcp stdout ' + $number + ': ') (Read-TextFile (Join-Path $dir ('stdout' + $number + '.txt'))) 1200
+            Write-Lines ('mcp stderr ' + $number + ': ') (Read-TextFile (Join-Path $dir ('stderr' + $number + '.txt'))) 1200
           }
           $add1 = Get-ToolResult (ConvertFrom-McpOutput (Read-TextFile (Join-Path $dir 'stdout1.txt'))) '3'
           $list2 = Get-Listing (ConvertFrom-McpOutput (Read-TextFile (Join-Path $dir 'stdout2.txt'))) '4'
-          [void](Show-DbFiles 'real AppData         ' $real @($tag1, $tag2))
-          [void](Show-DbFiles 'package private store' $private @($tag1, $tag2))
+          $list3 = Get-Listing (ConvertFrom-McpOutput (Read-TextFile (Join-Path $dir 'stdout3.txt'))) '4'
+          [void](Show-DbFiles 'real AppData         ' $real @($tag1, $tag2, $tag3))
+          [void](Show-DbFiles 'package private store' $private @($tag1, $tag2, $tag3))
           $place = Get-DbPlace
           $after = Invoke-Mcp -Exe $alias -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix))
           $afterListing = Get-Listing $after.Replies '4'
-          Write-Host ('afterwards, from this script (high integrity) through the alias: ' + (Format-Listing $afterListing))
+          Write-Host ('afterwards, from this script (elevated) through the alias: ' + (Format-Listing $afterListing))
+          $who = 'integrity level ' + $(if ($m.Level) { $m.Level } else { '(not read)' }) + ', administrator rights: ' + $(if ($m.Admin) { $m.Admin } else { '(not read)' })
           if (-not $m.Started) {
-            $line = 'NOT TESTED - a medium-integrity process could not be started on this build server (' + $m.Note + ')'
+            $line = 'NOT TESTED - a program without administrator rights could not be started on this build server (' + ($m.Notes -join ' ; ') + ')'
           } elseif (-not $add1.Answered -or $add1.IsError) {
-            $line = 'FAILED - at medium integrity, ilgam.exe --mcp through the alias gave no usable answer'
+            $line = 'FAILED - started by ' + $m.How + ' (' + $who + '), ilgam.exe --mcp through the alias gave no usable answer'
           } else {
-            $line = 'at medium integrity, the first start through the alias created ilgam.db in ' + $place + '; the task it added was ' + $(if ($afterListing.Titles -contains $tag1) { 'visible' } else { 'NOT visible' }) + ' to a high-integrity process afterwards'
-            if ($hostAlias) { $line += '; started from inside the second packaged app at medium integrity, the alias ' + $(if (-not $list2.Answered) { 'gave no usable answer' } elseif ($list2.Titles -contains $tag1) { 'saw that task (same database)' } else { 'did NOT see that task (different database)' }) }
+            $line = 'started by ' + $m.How + ' (' + $who + '), the first start through the alias created ilgam.db in ' + $place + '; the task it added was ' + $(if ($afterListing.Titles -contains $tag1) { 'visible' } else { 'NOT visible' }) + ' to the elevated script afterwards'
+            if ($hostAlias) { $line += '; from inside the second packaged app the alias ' + $(if (-not $list2.Answered) { 'gave no usable answer' } elseif ($list2.Titles -contains $tag1) { 'saw that task (same database)' } else { 'did NOT see that task (different database)' }) }
+            $line += '; the exe started by its full path in the install folder ' + $(if (-not $list3.Answered) { 'gave NO usable answer (see the batch log and mcp stderr 3)' } elseif ($list3.Titles -contains $tag1) { 'saw that task (same database)' } else { 'did NOT see that task (different database)' })
           }
-          Add-Summary ('(d) MEDIUM INTEGRITY: ' + $line + '.')
+          Add-Summary ('(d) NORMAL PROGRAM: ' + $line + '.')
 
-          Write-Section '(d2) a PC where the unpackaged app (the installer version) was used before the Store version is installed'
+          Write-Section '(d1b) the same PC: the unpackaged exe (the installer version) is used for the first time AFTER the Store version'
+          $tagStore = $prefix + 'd-store-first'
+          $tagLater = $prefix + 'd-unpackaged-after-store'
+          $r = Invoke-Mcp -Exe $alias -Lines @($McpInit, $McpReady, (New-AddCall 3 $tagStore))
+          Show-Mcp 'd1b packaged app through the alias' $r
+          $r = Invoke-Mcp -Exe $builtExe -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix), (New-AddCall 3 $tagLater))
+          Show-Mcp 'd1b unpackaged exe' $r
+          $unpackagedSaw = (Get-Listing $r.Replies '4').Titles -contains $tagStore
+          [void](Show-DbFiles 'real AppData         ' $real @($tagStore, $tagLater))
+          [void](Show-DbFiles 'package private store' $private @($tagStore, $tagLater))
+          $r = Invoke-Mcp -Exe $alias -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix))
+          Show-Mcp 'd1b packaged app again' $r
+          $packagedListing = Get-Listing $r.Replies '4'
+          $packagedSaw = $packagedListing.Titles -contains $tagLater
+          $packagedKept = $packagedListing.Titles -contains $tagStore
+          Write-Host ('CHECK d1b: the unpackaged exe ' + $(if ($unpackagedSaw) { 'SAW' } else { 'DID NOT SEE' }) + ' the task that the Store version had saved')
+          Write-Host ('CHECK d1b: afterwards the packaged app ' + $(if ($packagedSaw) { 'SAW' } else { 'DID NOT SEE' }) + ' the task of the unpackaged exe and ' + $(if ($packagedKept) { 'still saw' } else { 'NO LONGER SAW' }) + ' its own task')
+          Add-Summary ('(d) STORE VERSION FIRST: when the unpackaged exe is first used after the Store version, the unpackaged exe ' + $(if ($unpackagedSaw) { 'saw' } else { 'did NOT see' }) + ' the tasks of the Store version; afterwards the packaged app ' + $(if ($packagedSaw) { 'saw' } else { 'did NOT see' }) + ' the task of the unpackaged exe and ' + $(if ($packagedKept) { 'still saw' } else { 'no longer saw' }) + ' its own. ilgam.db is then in ' + (Get-DbPlace) + '.')
+
+          Write-Section '(d2) a PC where the unpackaged app (the installer version) was used BEFORE the Store version is installed'
           Remove-Ilgam
           $tagOld = $prefix + 'd-unpackaged-before-install'
           $tagNew = $prefix + 'd-packaged-after-install'
@@ -1579,7 +1729,99 @@ jobs:
           Show-Mcp 'd2 unpackaged exe again' $r
           $sawNew = (Get-Listing $r.Replies '4').Titles -contains $tagNew
           Write-Host ('CHECK d2: the unpackaged exe ' + $(if ($sawNew) { 'SAW' } else { 'DID NOT SEE' }) + ' the task that the packaged app added afterwards')
-          Add-Summary ('(d) EXISTING DATA: with ilgam.db of the unpackaged app already in the real AppData folder, the packaged app ' + $(if ($sawOld) { 'saw' } else { 'did NOT see' }) + ' the old tasks, and the unpackaged exe ' + $(if ($sawNew) { 'saw' } else { 'did NOT see' }) + ' what the packaged app added. ilgam.db is then in ' + (Get-DbPlace) + '.')
+          $placeBefore = Get-DbPlace
+          Write-Host 'and when the Store version is removed again:'
+          Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME | Remove-AppxPackage
+          $r = Invoke-Mcp -Exe $builtExe -Lines @($McpInit, $McpReady, (New-ListCall 4 $prefix))
+          $keptAfterRemoval = (Get-Listing $r.Replies '4').Titles -contains $tagNew
+          Write-Host ('CHECK d2: after the Store version was removed, the unpackaged exe ' + $(if ($keptAfterRemoval) { 'STILL SAW' } else { 'NO LONGER SAW' }) + ' both tasks: ' + (Format-Listing (Get-Listing $r.Replies '4')))
+          Add-Summary ('(d) INSTALLER VERSION FIRST: with ilgam.db of the unpackaged app already in the real AppData folder, the packaged app ' + $(if ($sawOld) { 'saw' } else { 'did NOT see' }) + ' the old tasks, and the unpackaged exe ' + $(if ($sawNew) { 'saw' } else { 'did NOT see' }) + ' what the packaged app added. ilgam.db was then in ' + $placeBefore + '. After the Store version was removed, the data ' + $(if ($keptAfterRemoval) { 'was still there' } else { 'was GONE' }) + '.')
+          exit 0
+
+      # 스토어 제출 때 쓰이는 검사 도구(Windows App Certification Kit)를 빌드 서버에 있으면 돌려 본다.
+      # 설치가 되어야 검사할 수 있어 시험 서명한 사본으로 돌린다(올릴 패키지와 내용은 같고 서명만 다르다).
+      # 참고용이라 여기서 실패해도 빌드는 실패하지 않는다. 실제 판정은 Partner Center에 올렸을 때 나온다.
+      - name: (참고) Windows App Certification Kit 검사
+        if: ${{ !cancelled() && env.MSIX_PFN != '' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: powershell
+        run: |
+          . (Join-Path $env:RUNNER_TEMP 'msix\ci-helpers.ps1')
+          $root = Join-Path $env:RUNNER_TEMP 'msix'
+          $logs = Join-Path $root 'logs'
+          $testMsix = Join-Path $root 'Ilgam_TEST-SIGNED_do-not-distribute.msix'
+          Write-Section 'Windows App Certification Kit, run on the test-signed copy of the package'
+          $appcert = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\App Certification Kit\appcert.exe'),
+            (Join-Path $env:ProgramFiles 'Windows Kits\10\App Certification Kit\appcert.exe')
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $appcert) {
+            Write-Host 'appcert.exe is not installed on this build server, so this check was NOT run.'
+            Add-Summary '(WACK) NOT RUN: the Windows App Certification Kit is not installed on the build server.'
+            exit 0
+          }
+          Write-Host ('appcert.exe : ' + $appcert + '  (version ' + (Get-Item -LiteralPath $appcert).VersionInfo.FileVersion + ')')
+
+          # Runs appcert.exe, prints what it says and returns its exit code ('timeout' if it had to be stopped).
+          function Invoke-AppCert([string]$Arguments, [int]$Seconds) {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $appcert
+            $psi.Arguments = $Arguments
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            Write-Host ('> appcert.exe ' + $Arguments)
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $o = $p.StandardOutput.ReadToEndAsync()
+            $e = $p.StandardError.ReadToEndAsync()
+            $code = 'timeout'
+            if ($p.WaitForExit($Seconds * 1000)) { $code = [string]$p.ExitCode } else { try { $p.Kill() } catch { } }
+            $text = ''
+            if ($o.Wait(5000)) { $text += $o.Result }
+            if ($e.Wait(5000)) { $text += "`n" + $e.Result }
+            @(($text -split "`r?`n") | Select-Object -Last 40) | Format-ToolLine
+            Write-Host ('  exit code: ' + $code)
+            return $code
+          }
+
+          # The kit installs the package by itself, so no copy of it may be installed or running.
+          Get-Process -Name ilgam -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
+          Get-AppxPackage -Name $env:MSIX_IDENTITY_NAME | Remove-AppxPackage
+          $report = Join-Path $logs 'wack-report.xml'
+          Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+          [void](Invoke-AppCert 'reset' 120)
+          $started = Get-Date
+          $code = Invoke-AppCert ('test -appxpackagepath "' + $testMsix + '" -reportoutputpath "' + $report + '"') 840
+          Write-Host ('the kit ran for ' + [int]((Get-Date) - $started).TotalSeconds + ' seconds')
+          if (-not (Test-Path -LiteralPath $report)) {
+            Add-Summary ('(WACK) NO REPORT: appcert.exe ended with ' + $code + ' and wrote no report, so nothing can be said about its tests.')
+            exit 0
+          }
+          $doc = New-Object System.Xml.XmlDocument
+          $doc.Load($report)
+          $overall = $doc.DocumentElement.GetAttribute('OVERALL_RESULT')
+          Write-Host ('report      : ' + $report + '  (' + (Get-Item -LiteralPath $report).Length + ' bytes; it is in the artifact ilgam-msix-test-logs)')
+          Write-Host ('kit version : ' + $doc.DocumentElement.GetAttribute('VERSION') + ' ; app type: ' + $doc.DocumentElement.GetAttribute('APP_TYPE') + ' ; partial run: ' + $doc.DocumentElement.GetAttribute('PARTIAL_RUN'))
+          Write-Host ('OVERALL RESULT OF THE KIT: ' + $overall)
+          $counts = @{}
+          $notPassed = @()
+          $tests = @($doc.SelectNodes('//TEST'))
+          foreach ($t in $tests) {
+            $node = $t.SelectSingleNode('RESULT')
+            $result = $(if ($node) { $node.InnerText.Trim() } else { '(no result)' })
+            $optional = ($t.GetAttribute('OPTIONAL') -eq 'TRUE')
+            $name = ConvertTo-AsciiText $t.GetAttribute('NAME')
+            $counts[$result] = 1 + [int]$counts[$result]
+            Write-Host ('  ' + ('[' + $result + ']').PadRight(10) + $(if ($optional) { '(optional) ' } else { '' }) + $name)
+            if ($result -ne 'PASS') {
+              $notPassed += ($name + ' = ' + $result + $(if ($optional) { ' (optional test)' } else { '' }))
+              foreach ($m in @($t.SelectNodes('MESSAGES/MESSAGE'))) { Write-Lines '        ' $m.GetAttribute('TEXT') 700 }
+            }
+          }
+          if ($tests.Count -eq 0) { Write-Lines 'report text : ' (Read-TextFile $report) 3000 }
+          $countText = (@($counts.Keys | Sort-Object | ForEach-Object { $_ + ' ' + $counts[$_] }) -join ', ')
+          Add-Summary ('(WACK) Windows App Certification Kit ' + $doc.DocumentElement.GetAttribute('VERSION') + ' on the test-signed copy: overall ' + $overall + ' (' + $tests.Count + ' tests: ' + $countText + ')' + $(if ($notPassed.Count) { '. Not passed: ' + ($notPassed -join ' ; ') } else { '' }) + '. The Store runs its own checks on the uploaded package; this is only the local kit.')
           exit 0
 
       - name: 확인 기록 올리기
