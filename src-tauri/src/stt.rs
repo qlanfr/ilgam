@@ -115,7 +115,7 @@ fn cpu_problem() -> Option<&'static str> {
     if ok {
         None
     } else {
-        Some("이 컴퓨터의 CPU에서는 이 컴퓨터용 받아쓰기를 쓸 수 없습니다. OpenAI나 Gemini 키로 받아쓸 수 있습니다.")
+        Some("이 컴퓨터의 CPU에는 받아쓰기에 필요한 기능(AVX2)이 없어 이 컴퓨터에서 받아쓸 수 없습니다. 설정에서 OpenAI나 Gemini를 고르고 키를 넣으면 받아쓸 수 있습니다.")
     }
 }
 
@@ -138,7 +138,7 @@ fn os_problem() -> Option<&'static str> {
     // 이름은 0으로 끝나는 문자열이고, dlsym은 찾아보기만 한다.
     let found = unsafe { dlsym(RTLD_DEFAULT, SGEMM.as_ptr().cast()) };
     if found.is_null() {
-        Some("이 컴퓨터용 받아쓰기는 macOS 13.3 이상에서 쓸 수 있습니다. OpenAI나 Gemini 키로 받아쓸 수 있습니다.")
+        Some("이 컴퓨터에서 받아쓰려면 macOS 13.3 이상이 필요합니다. 설정에서 OpenAI나 Gemini를 고르고 키를 넣으면 지금도 받아쓸 수 있습니다.")
     } else {
         None
     }
@@ -542,11 +542,19 @@ mod tests {
             }
         }
         // 언어를 알려 주지 않아도("자동 감지" 설정) 같은 말을 알아듣는지 본다.
-        let started = std::time::Instant::now();
-        let auto = transcribe(&engine, speech.clone(), "auto").expect("언어 자동 감지에 실패했습니다").to_lowercase();
-        println!("[auto] 말소리: {:.1}초 걸림 → {auto:?}", started.elapsed().as_secs_f32());
-        if let Some(w) = expect.iter().find(|w| !auto.contains(w.as_str())) {
-            failed.push(format!("언어 자동 감지: 받아쓴 글에 {w:?} 가 없습니다 ({auto:?})"));
+        // 빌드 서버는 잠깐씩 느려지므로, 얼마나 더 걸리는지는 번갈아 두 번 재서 비교한다.
+        for _ in 0..2 {
+            let time = |lang: &str| {
+                let started = std::time::Instant::now();
+                let text = transcribe(&engine, speech.clone(), lang).expect("받아쓰기에 실패했습니다").to_lowercase();
+                (started.elapsed().as_secs_f32(), text)
+            };
+            let (known, _) = time(&lang);
+            let (took, auto) = time("auto");
+            println!("[auto] 말소리: {took:.1}초 걸림 (언어를 알려 주면 {known:.1}초) → {auto:?}");
+            if let Some(w) = expect.iter().find(|w| !auto.contains(w.as_str())) {
+                failed.push(format!("언어 자동 감지: 받아쓴 글에 {w:?} 가 없습니다 ({auto:?})"));
+            }
         }
         for (name, samples) in quiet_sounds() {
             // 말소리 감지 없이 Whisper만 쓰면 무엇이 나오는지도 적어 둔다.

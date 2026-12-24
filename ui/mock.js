@@ -69,11 +69,28 @@ if (!window.__TAURI__) (() => {
     },
     delete_doc: ({ id }) => { db.docs = db.docs.filter((x) => x.id !== id); },
     accept_tasks: ({ doc, tasks }) => { const dd = db.docs.find((x) => x.id === doc); dd.accepted = true; dd.task_count = tasks.length; tasks.forEach((t) => db.tasks.push({ ...t, id: ++seq, doc_id: doc, project_id: dd.project_id, start_date: null })); return tasks.length; },
-    get_settings: () => { db.settings.local_model ||= 'small'; db.settings.has_local_model = MODELS.find((m) => m.id === db.settings.local_model).ready; return db.settings; },
-    save_settings: ({ settings, keys }) => { Object.assign(db.settings, settings); for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p]; api.get_settings(); return db.settings; },
+    // 받아쓰기 엔진은 백엔드(lib.rs의 decide)와 같은 규칙으로 정한다. ?stt=unsupported이면 이 컴퓨터에서 돌릴 수 없는 경우를 흉내 낸다.
+    get_settings: () => {
+      const s = db.settings, cloud = s.has_openai_key || s.has_gemini_key;
+      s.local_model ||= 'small'; s.local_lang ||= '';
+      s.cloud_transcriber = s.transcriber === 'local' ? s.cloud_transcriber || 'openai' : s.transcriber;
+      s.has_local_model = MODELS.some((m) => m.ready);
+      s.stt_local_reason = query.get('stt') === 'unsupported' ? '이 컴퓨터에서 받아쓰려면 macOS 13.3 이상이 필요합니다. 설정에서 OpenAI나 Gemini를 고르고 키를 넣으면 지금도 받아쓸 수 있습니다.' : '';
+      const local = s.stt_local_reason ? 'none' : s.has_local_model ? 'local' : 'need';
+      const pick = s.transcriber !== 'local' && cloud ? 'cloud' : local;
+      s.stt_engine = pick === 'need' ? 'none' : pick;
+      s.stt_need_model = pick === 'need';
+      return s;
+    },
+    save_settings: ({ settings, keys }) => {
+      const kept = api.get_settings().cloud_transcriber;
+      Object.assign(db.settings, settings, { cloud_transcriber: kept });
+      for (const p in keys) db.settings[`has_${p}_key`] = !!keys[p];
+      return api.get_settings();
+    },
     scan_paths: ({ paths }) => ({ total: paths.length, text: 0, image: paths.length, pdf: 0, audio: 0, skipped: 0, bytes: 0 }),
     cancel_analysis: () => {},
-    app_info: () => ({ version: '0.2.0', updater: !shot, sponsor: !shot, exe: 'C:\\Users\\me\\AppData\\Local\\Ilgam\\ilgam.exe' }),
+    app_info: () => ({ version: '0.3.1', updater: !shot, sponsor: !shot, exe: 'C:\\Users\\me\\AppData\\Local\\Ilgam\\ilgam.exe' }),
     check_update: () => (shot ? null : { version: '9.9.9' }),
     install_update: () => new Promise((res) => { let d = 0; const t = setInterval(() => { d += 25; emit('update-progress', { done: d, total: 100 }); if (d >= 100) { clearInterval(t); res(); } }, 400); }),
     open_link: () => {},
@@ -84,8 +101,14 @@ if (!window.__TAURI__) (() => {
       const t = setInterval(() => { d += m.size / 8; emit('model-progress', { id, done: Math.min(d, m.size), total: m.size }); if (d >= m.size) { clearInterval(t); m.ready = true; res(); } }, 350); }),
     cancel_model_download: () => {},
     delete_model: ({ id }) => { MODELS.find((x) => x.id === id).ready = false; },
-    save_note: ({ kind, text, project }) => { notes.unshift({ id: ++seq, kind, title: text.trim().split('\n')[0].slice(0, 60), chars: text.trim().length, preview: text.slice(0, 200), created_at: '2026-12-23 10:00:00', project_id: project }); return seq; },
-    list_notes: () => notes,
+    save_note: ({ kind, text, project }) => { notes.unshift({ id: ++seq, kind, title: text.trim().split('\n')[0].slice(0, 60), chars: text.trim().length, preview: text.slice(0, 200), body: text.trim(), done: false, created_at: '2026-12-23 10:00:00', project_id: project }); return seq; },
+    list_notes: () => [...notes.filter((n) => !n.done), ...notes.filter((n) => n.done)],
+    take_note: ({ id }) => {
+      const n = notes.find((x) => x.id === id);
+      if (!n) throw '넘긴 글을 찾지 못했습니다.';
+      if (!n.done) notes = notes.filter((x) => x.id !== id);
+      return n.body;
+    },
     delete_note: ({ id }) => { notes = notes.filter((n) => n.id !== id); },
     start_analysis: ({ input }) => {
       const job_id = 'job-mock';
@@ -108,6 +131,8 @@ if (!window.__TAURI__) (() => {
     },
   };
   window.__MOCK__ = {
+    // 콘솔에서 바깥 일을 흉내 낼 때 쓴다: __MOCK__.finishNotes()는 Claude 앱이 넘긴 글을 모두 정리한 것처럼 만든다.
+    api, emit, finishNotes: () => notes.forEach((n) => { n.done = true; }),
     invoke: async (cmd, args) => JSON.parse(JSON.stringify((await api[cmd](args || {})) ?? null)),
     listen: async (name, fn) => { (handlers[name] ||= []).push(fn); },
   };
