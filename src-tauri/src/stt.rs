@@ -167,4 +167,80 @@ mod tests {
         let dirs = ModelDirs { user: dir.clone(), bundled: Some(dir) };
         assert!(dirs.find(&MODELS[0]).is_none() && !dirs.is_bundled(&MODELS[0]));
     }
+
+    /// 어떤 WAV든(fmt와 data 사이에 LIST 같은 덩어리가 끼어 있어도) 16kHz 모노 16비트면 표본을 꺼낸다. 시험 전용.
+    fn pcm_from_any_wav(bytes: &[u8]) -> Vec<i16> {
+        assert!(bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "WAV 파일이 아닙니다");
+        let u16_at = |p: usize| u16::from_le_bytes([bytes[p], bytes[p + 1]]);
+        let u32_at = |p: usize| u32::from_le_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]]);
+        let mut o = 12;
+        let mut fmt_seen = false;
+        while o + 8 <= bytes.len() {
+            let size = u32_at(o + 4) as usize;
+            let body = o + 8;
+            match &bytes[o..o + 4] {
+                b"fmt " => {
+                    assert!(body + 16 <= bytes.len(), "fmt 덩어리가 잘렸습니다");
+                    assert_eq!(
+                        (u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)),
+                        (1, 1, 16000, 16),
+                        "16kHz 모노 16비트 PCM이어야 합니다"
+                    );
+                    fmt_seen = true;
+                }
+                b"data" => {
+                    assert!(fmt_seen, "fmt 덩어리가 data보다 앞에 있어야 합니다");
+                    let end = body.saturating_add(size).min(bytes.len());
+                    return bytes[body..end].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                }
+                _ => {}
+            }
+            o = body.saturating_add(size).saturating_add(size & 1);
+        }
+        panic!("data 덩어리가 없습니다");
+    }
+
+    #[test]
+    fn any_wav_reader_skips_extra_chunks() {
+        // jfk.wav처럼 fmt와 data 사이에 LIST 덩어리가 있는 파일
+        let plain = wav(16000, &[1, -2, 3]);
+        let mut with_list = plain[..36].to_vec();
+        with_list.extend_from_slice(b"LIST");
+        with_list.extend_from_slice(&3u32.to_le_bytes());
+        with_list.extend_from_slice(&[b'a', b'b', b'c', 0]); // 홀수 길이 뒤의 채움 바이트
+        with_list.extend_from_slice(&plain[36..]);
+        assert_eq!(pcm_from_any_wav(&with_list), vec![1, -2, 3]);
+        assert_eq!(pcm_from_any_wav(&plain), vec![1, -2, 3]);
+        // 앱 화면이 보내는 형식에는 그런 덩어리가 없어서 wav_samples는 이 파일을 받지 않는다.
+        assert!(wav_samples(&with_list).is_none());
+    }
+
+    /// 실제 모델과 실제 말소리로 받아쓰기가 되는지 본다. 모델 파일(약 190MB)이 필요해 평소에는 건너뛰고
+    /// 빌드 서버에서만 돌린다:
+    /// ILGAM_TEST_MODEL_DIR=<모델 폴더> ILGAM_TEST_WAV=<16kHz 모노 WAV> ILGAM_TEST_EXPECT=<낱말,낱말> [ILGAM_TEST_LANG=en]
+    /// cargo test --lib -- --ignored real_speech --nocapture
+    #[test]
+    #[ignore = "모델 파일과 음성 샘플이 필요하다"]
+    fn real_speech_is_transcribed() {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} 환경 변수가 필요합니다"));
+        let dirs = ModelDirs { user: PathBuf::from(var("ILGAM_TEST_MODEL_DIR")), bundled: None };
+        let model_path = dirs.find(&MODELS[0]).expect("모델 파일이 없거나 크기가 다릅니다");
+        let pcm = pcm_from_any_wav(&std::fs::read(var("ILGAM_TEST_WAV")).expect("음성 파일을 읽지 못했습니다"));
+        let seconds = pcm.len() as f32 / 16000.0;
+        // 앱 화면이 보내는 것과 같은 형식으로 다시 싸서, 실제 명령과 같은 길(wav_samples → transcribe)을 지나게 한다.
+        let samples = wav_samples(&wav(16000, &pcm)).expect("앱 형식 WAV로 읽혀야 합니다");
+        let lang = std::env::var("ILGAM_TEST_LANG").unwrap_or_else(|_| "en".to_string());
+        let ctx = load(&model_path).expect("모델을 불러오지 못했습니다");
+        let started = std::time::Instant::now();
+        let text = transcribe(&ctx, samples, &lang).expect("받아쓰기에 실패했습니다");
+        let took = started.elapsed().as_secs_f32();
+        println!("받아쓴 글({lang}, {seconds:.1}초 분량, {took:.1}초 걸림): {text}");
+        let lower = text.to_lowercase();
+        for word in var("ILGAM_TEST_EXPECT").split(',').map(str::trim).filter(|w| !w.is_empty()) {
+            assert!(lower.contains(&word.to_lowercase()), "받아쓴 글에 '{word}'가 없습니다: {text}");
+        }
+        // 같은 모델을 다시 써도(앱은 불러온 모델을 계속 쓴다) 되는지, 무음에서는 무엇이 나오는지 기록해 둔다.
+        let silent = transcribe(&ctx, vec![0.0; 16000 * 3], &lang).expect("무음 받아쓰기에 실패했습니다");
+        println!("무음 3초 결과: {silent:?}");
+    }
 }

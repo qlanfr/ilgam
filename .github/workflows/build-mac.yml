@@ -26,6 +26,27 @@ jobs:
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib
+      - name: 실제 음성으로 받아쓰기 시험
+        shell: bash
+        run: |
+          # 받아쓰기 엔진과 모델이 이 운영체제에서 실제 말소리를 글로 바꾸는지 본다(공개 샘플: 케네디 연설 11초).
+          mkdir -p stt-test
+          curl -fL --retry 3 -o stt-test/ggml-small-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+          curl -fL --retry 3 -o stt-test/jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
+          cd src-tauri
+          ILGAM_TEST_MODEL_DIR=../stt-test ILGAM_TEST_WAV=../stt-test/jfk.wav ILGAM_TEST_EXPECT="ask not,country" \
+            cargo test --lib -- --ignored real_speech --nocapture
+      - name: 한국어 음성으로 받아쓰기 시험
+        run: |
+          # 맥에 들어 있는 한국어 음성 합성으로 문장을 만들어 받아쓴다. 그 음성이 없는 빌드 서버에서는 건너뛴다.
+          if say -v Yuna -o stt-test/ko.aiff "내일 오후 세 시에 회의가 있습니다. 보고서는 금요일까지 보내 주세요."; then
+            afconvert -f WAVE -d LEI16@16000 -c 1 stt-test/ko.aiff stt-test/ko.wav
+            cd src-tauri
+            ILGAM_TEST_MODEL_DIR=../stt-test ILGAM_TEST_WAV=../stt-test/ko.wav ILGAM_TEST_EXPECT="회의" ILGAM_TEST_LANG=ko \
+              cargo test --lib -- --ignored real_speech --nocapture
+          else
+            echo "::warning::한국어 음성(Yuna)이 이 빌드 서버에 없어 한국어 받아쓰기 시험을 건너뜁니다."
+          fi
       - name: 앱 빌드
         run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg
       - name: 연결(MCP) 모드 확인
