@@ -27,7 +27,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       ILGAM_REQUIRE_VAD: 1  # 말소리 감지 모델이 빠진 채 빌드되면 멈춘다
     steps:
@@ -41,6 +41,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          prefix-key: v1-portable  # 받아쓰기 엔진의 빌드 설정(.cargo/config.toml)을 바꾸면 이 이름도 바꿔, 예전 설정으로 빌드된 캐시를 쓰지 않게 한다
       - name: 인증서와 프로파일 준비
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -79,6 +80,9 @@ jobs:
       - name: 단위 테스트
         working-directory: src-tauri
         run: cargo test --lib --features store,no-sponsor
+      - name: 받아쓰기 엔진 빌드 설정 확인 (테스트 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
       - name: 받아쓰기 모델 내려받기 (스토어판에는 앱에 넣는다)
         run: |
           mkdir -p src-tauri/resources/models
@@ -87,6 +91,9 @@ jobs:
           echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  src-tauri/resources/models/ggml-small-q5_1.bin" | shasum -a 256 -c -
       - name: 앱 빌드 (샌드박스, 스토어용)
         run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app --features store,no-sponsor --config src-tauri/tauri.appstore.conf.json
+      - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
+        shell: bash
+        run: bash scripts/check-whisper-build.sh
       - name: 서명과 권한 확인
         run: |
           APP="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)"
@@ -97,6 +104,8 @@ jobs:
           test -f "$APP/Contents/embedded.provisionprofile"
           # 받아쓰기 모델이 앱 안에 들어갔는지
           test -s "$APP/Contents/Resources/models/ggml-small-q5_1.bin"
+          # 오래된 macOS에서도 켜지는지
+          bash scripts/check-mac-old-os.sh "$(find "$APP/Contents/MacOS" -type f | head -1)"
       - name: 설치 파일(.pkg) 만들기
         run: xcrun productbuild --sign "$PKG_SIGNING_IDENTITY" --component "$APP" /Applications Ilgam.pkg
       - uses: actions/upload-artifact@v4

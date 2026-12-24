@@ -144,9 +144,10 @@ AI 기능을 쓰려면 Anthropic(Claude), OpenAI, Google(Gemini) 중 하나의 A
 첫 출시입니다.
 ```
 
-## 업데이트 0.3.0: 새로운 기능 (What's New)
+## 업데이트 0.3.1: 새로운 기능 (What's New)
 
 0.2.0이 승인된 뒤 새 버전을 만들 때 "이 버전의 새로운 기능" 칸에 넣습니다(4000자 제한).
+0.3.0은 스토어에 내지 않아서, 0.2.0과 견주어 달라진 점을 모두 적습니다.
 Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연결이 되는 것을 확인한 뒤에만 넣습니다. 안 되면 그 두 줄을 빼고 올립니다.
 
 **영어**
@@ -154,7 +155,9 @@ Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연�
 ```
 - Dictation without an API key. Speech is turned into text on your Mac, and the audio never leaves it.
 - Hand off to the Claude app. Leave a note in Ilgam and the Claude app summarizes it and adds the tasks, with no API key.
-- Settings now has a "Connect to Claude app" section with setup text you can copy.
+- Settings now has a "Connect to the Claude app" section with setup text you can copy.
+- The app shows where your voice is transcribed: on this Mac, or by OpenAI or Gemini.
+- Due dates are written out in your language, such as "3 days left".
 ```
 
 **한국어**
@@ -163,6 +166,31 @@ Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연�
 - API 키 없이 받아쓰기. 말소리를 내 Mac 안에서 글로 바꾸고, 소리는 밖으로 나가지 않습니다.
 - Claude 앱으로 넘기기. 글을 일감에 맡겨 두면 Claude 앱이 요약하고 할 일로 등록합니다. API 키가 필요 없습니다.
 - 설정에 "Claude 앱에 연결" 칸이 생겼습니다. 연결에 필요한 내용을 복사해 붙여넣을 수 있습니다.
+- 마이크 소리를 어디서 받아쓰는지 화면에 표시합니다.
+```
+
+### 같이 바꿀 설명문과 심사 메모
+
+받아쓰기에 API 키가 필요 없어졌으므로, 0.3.1을 제출할 때 아래 문장도 바꿉니다.
+
+**영어 설명, "BRING YOUR OWN AI KEY"의 마지막 문장**
+
+```
+The board, calendar, projects, widget and on-device dictation work without a key. On-device dictation needs macOS 13.3 or later.
+```
+
+**한국어 설명, "AI 키는 직접 준비"의 마지막 문장**
+
+```
+보드, 캘린더, 프로젝트, 위젯, 내 Mac에서 받아쓰기는 키 없이도 쓸 수 있습니다. 내 Mac에서 받아쓰려면 macOS 13.3 이상이 필요합니다.
+```
+
+**심사 메모에서 AI 기능을 설명하는 문단의 첫 문장과 Network 줄**
+
+```
+AI summary and recording transcription call a third-party AI API directly from the Mac with an API key that the user enters in Settings. Microphone dictation needs no key: without one, speech is transcribed on the Mac with the model that ships inside the app. If the user has entered an OpenAI or Gemini key and has not chosen "This computer" in Settings, dictation uses that service instead.
+
+Network: outgoing connections to api.anthropic.com, api.openai.com and generativelanguage.googleapis.com only when an AI feature is run. If the user chooses the optional high-quality dictation model in Settings, it is downloaded once from huggingface.co.
 ```
 
 ## 앱 심사 정보

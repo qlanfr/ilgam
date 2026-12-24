@@ -3,7 +3,7 @@
 
 use std::os::raw::c_int;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext, WhisperVadContextParams, WhisperVadParams,
 };
@@ -62,12 +62,13 @@ impl ModelDirs {
         self.bundled.as_deref().is_some_and(|dir| ready(dir, m))
     }
 
-    /// 쓸 수 있는 모델 파일의 경로. 내려받은 것을 먼저 본다.
+    /// 쓸 수 있는 모델 파일의 경로. 앱에 함께 들어 있는 것이 있으면 그것을 쓰고, 없을 때만 내려받은 것을 쓴다.
+    /// 앱 안의 파일은 서명된 앱의 일부지만, 내려받은 폴더의 파일은 다른 프로그램이 바꿔 놓을 수 있어서다.
     pub fn find(&self, m: &Model) -> Option<PathBuf> {
-        if ready(&self.user, m) {
-            return Some(path(&self.user, m));
+        if let Some(dir) = self.bundled.as_deref().filter(|dir| ready(dir, m)) {
+            return Some(path(dir, m));
         }
-        self.bundled.as_deref().filter(|dir| ready(dir, m)).map(|dir| path(dir, m))
+        ready(&self.user, m).then(|| path(&self.user, m))
     }
 }
 
@@ -94,8 +95,66 @@ pub struct Engine {
     vad: Option<Mutex<WhisperVadContext>>,
 }
 
+/// 이 컴퓨터에서 받아쓰기 엔진을 돌릴 수 없으면 그 이유(사용자에게 보일 문구).
+/// 엔진은 정해 둔 CPU 기준과 운영체제에 맞춰 빌드되어 있어, 맞지 않는 컴퓨터에서 돌리면 오류도 없이 앱이 통째로 죽는다.
+/// 한 번만 알아보고 그 뒤로는 같은 답을 준다.
+pub fn unsupported() -> Option<&'static str> {
+    static REASON: OnceLock<Option<&'static str>> = OnceLock::new();
+    *REASON.get_or_init(|| cpu_problem().or_else(os_problem))
+}
+
+/// x86용 엔진은 SSE4.2, AVX, AVX2, BMI2, FMA, F16C 명령어를 쓴다(.cargo/config.toml의 GGML_NATIVE=OFF일 때 ggml이 정하는 기준).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn cpu_problem() -> Option<&'static str> {
+    let ok = std::is_x86_feature_detected!("sse4.2")
+        && std::is_x86_feature_detected!("avx")
+        && std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("fma")
+        && std::is_x86_feature_detected!("f16c");
+    if ok {
+        None
+    } else {
+        Some("이 컴퓨터의 CPU에는 받아쓰기에 필요한 기능(AVX2)이 없어 이 컴퓨터에서 받아쓸 수 없습니다. 설정에서 OpenAI나 Gemini를 고르고 키를 넣으면 받아쓸 수 있습니다.")
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn cpu_problem() -> Option<&'static str> {
+    None
+}
+
+/// 맥용 엔진은 행렬 곱셈을 Accelerate의 새 BLAS 함수(cblas_sgemm$NEWLAPACK$ILP64)에 맡기는데, 이 함수는 macOS 13.3부터 있다.
+/// 그보다 오래된 macOS에서는 부르는 순간 앱이 죽으므로, 함수가 있는지부터 찾아본다.
+#[cfg(target_os = "macos")]
+fn os_problem() -> Option<&'static str> {
+    use std::os::raw::{c_char, c_void};
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    // <dlfcn.h>의 RTLD_DEFAULT: 이 프로그램에 올라와 있는 모든 라이브러리에서 찾는다.
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+    const SGEMM: &[u8] = b"cblas_sgemm$NEWLAPACK$ILP64\0";
+    // 이름은 0으로 끝나는 문자열이고, dlsym은 찾아보기만 한다.
+    let found = unsafe { dlsym(RTLD_DEFAULT, SGEMM.as_ptr().cast()) };
+    if found.is_null() {
+        Some("이 컴퓨터에서 받아쓰려면 macOS 13.3 이상이 필요합니다. 설정에서 OpenAI나 Gemini를 고르고 키를 넣으면 지금도 받아쓸 수 있습니다.")
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_problem() -> Option<&'static str> {
+    None
+}
+
 /// 받아쓰기 모델을 불러온다. vad_dir은 말소리 감지 모델을 풀어 둘 폴더(쓸 수 있는 곳).
+/// 이 컴퓨터에서 엔진을 돌릴 수 없으면 모델을 건드리지 않고 그 이유를 돌려준다.
 pub fn load(model: &Path, vad_dir: &Path) -> Result<Engine, String> {
+    if let Some(why) = unsupported() {
+        return Err(why.to_string());
+    }
     let p = model.to_str().ok_or("받아쓰기 모델 경로를 읽지 못했습니다.")?;
     let whisper = WhisperContext::new_with_params(p, WhisperContextParameters::default())
         .map_err(|_| "받아쓰기 모델을 불러오지 못했습니다. 설정에서 모델을 지우고 다시 받아 주세요.".to_string())?;
@@ -205,6 +264,7 @@ fn join_text(segs: &[String]) -> String {
 }
 
 /// 표본을 글로 받아 적는다. 말소리가 없으면 빈 문자열. 오래 걸리므로 블로킹 스레드에서 부른다.
+/// lang은 ko 같은 언어 코드이거나 auto(들어 보고 알아낸다. 조각마다 한 번 더 들어야 해서 그만큼 느리다).
 pub fn transcribe(engine: &Engine, samples: Vec<f32>, lang: &str) -> Result<String, String> {
     if samples.is_empty() {
         return Ok(String::new());
@@ -259,6 +319,35 @@ mod tests {
         assert!(!ready(&dir, &MODELS[0]));
         let dirs = ModelDirs { user: dir.clone(), bundled: Some(dir) };
         assert!(dirs.find(&MODELS[0]).is_none() && !dirs.is_bundled(&MODELS[0]));
+    }
+
+    /// 앱에 함께 들어 있는 모델이 있으면 내려받은 것보다 먼저 쓰고, 없을 때만 내려받은 것을 쓴다.
+    #[test]
+    fn bundled_model_is_used_before_the_downloaded_one() {
+        let m = Model { id: "test", file: "ilgam-test-model.bin", size: 3, sha256: "" };
+        let base = std::env::temp_dir().join(format!("ilgam-model-dirs-{}", std::process::id()));
+        let (user, bundled) = (base.join("user"), base.join("bundled"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&bundled).unwrap();
+        let dirs = ModelDirs { user: user.clone(), bundled: Some(bundled.clone()) };
+        assert_eq!(dirs.find(&m), None);
+        std::fs::write(path(&user, &m), b"abc").unwrap();
+        assert_eq!(dirs.find(&m), Some(path(&user, &m)));
+        assert!(!dirs.is_bundled(&m));
+        std::fs::write(path(&bundled, &m), b"xyz").unwrap();
+        assert_eq!(dirs.find(&m), Some(path(&bundled, &m)));
+        assert!(dirs.is_bundled(&m));
+        // 크기가 다른 파일은 없는 것으로 친다.
+        std::fs::write(path(&bundled, &m), b"xy").unwrap();
+        assert_eq!(dirs.find(&m), Some(path(&user, &m)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 엔진을 쓸 수 있는지는 한 번만 알아보고 그 뒤로는 같은 답을 준다. 답이 무엇인지는 컴퓨터마다 달라 여기서는 따지지 않는다.
+    #[test]
+    fn support_check_gives_the_same_answer_every_time() {
+        assert_eq!(unsupported(), unsupported());
     }
 
     /// 어떤 WAV든(fmt와 data 사이에 LIST 같은 덩어리가 끼어 있어도) 16kHz 모노 16비트면 표본을 꺼낸다. 시험 전용.
@@ -370,6 +459,12 @@ mod tests {
     #[cfg(ilgam_vad)]
     #[test]
     fn no_speech_is_found_in_silence_noise_and_clicks() {
+        // 엔진을 실제로 돌리는 시험이라, 돌릴 수 없는 컴퓨터(기준에 못 미치는 CPU의 개발용 PC 등)에서는 건너뛴다. 그대로 돌리면 시험 프로그램이 죽는다.
+        // 빌드 서버가 엔진을 돌릴 수 있는지는 real_speech_is_transcribed가 따로 확인한다.
+        if let Some(why) = unsupported() {
+            eprintln!("건너뜀: {why}");
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("ilgam-vad-unit-{}", std::process::id()));
         let mut vad = load_vad(&dir).expect("말소리 감지 모델을 불러오지 못했습니다");
         // 두 번째에는 풀어 둔 파일을 그대로 쓴다.
@@ -389,6 +484,8 @@ mod tests {
     #[test]
     #[ignore = "모델 파일과 음성 샘플이 필요하다"]
     fn real_speech_is_transcribed() {
+        // 이 시험은 빌드 서버에서만 돌고, 빌드 서버는 엔진을 돌릴 수 있는 컴퓨터여야 한다.
+        assert_eq!(unsupported(), None, "이 컴퓨터에서는 받아쓰기 엔진을 돌릴 수 없다고 나옵니다");
         let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} 환경 변수가 필요합니다"));
         let dirs = ModelDirs { user: PathBuf::from(var("ILGAM_TEST_MODEL_DIR")), bundled: None };
         let model_path = dirs.find(&MODELS[0]).expect("모델 파일이 없거나 크기가 다릅니다");
@@ -442,6 +539,21 @@ mod tests {
             let missing: Vec<&String> = expect.iter().filter(|w| !text.contains(w.as_str())).collect();
             if must && !missing.is_empty() {
                 failed.push(format!("{name}: 받아쓴 글에 {missing:?} 가 없습니다 ({text:?})"));
+            }
+        }
+        // 언어를 알려 주지 않아도("자동 감지" 설정) 같은 말을 알아듣는지 본다.
+        // 빌드 서버는 잠깐씩 느려지므로, 얼마나 더 걸리는지는 번갈아 두 번 재서 비교한다.
+        for _ in 0..2 {
+            let time = |lang: &str| {
+                let started = std::time::Instant::now();
+                let text = transcribe(&engine, speech.clone(), lang).expect("받아쓰기에 실패했습니다").to_lowercase();
+                (started.elapsed().as_secs_f32(), text)
+            };
+            let (known, _) = time(&lang);
+            let (took, auto) = time("auto");
+            println!("[auto] 말소리: {took:.1}초 걸림 (언어를 알려 주면 {known:.1}초) → {auto:?}");
+            if let Some(w) = expect.iter().find(|w| !auto.contains(w.as_str())) {
+                failed.push(format!("언어 자동 감지: 받아쓴 글에 {w:?} 가 없습니다 ({auto:?})"));
             }
         }
         for (name, samples) in quiet_sounds() {

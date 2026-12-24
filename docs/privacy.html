@@ -12,8 +12,9 @@
     h1 { font-size: 28px; line-height: 1.3; margin: 0 0 4px; }
     h2 { font-size: 20px; margin: 40px 0 8px; }
     h3 { font-size: 16px; margin: 24px 0 4px; }
-    p, ul { margin: 8px 0; }
-    ul { padding-left: 20px; }
+    p, ul, ol { margin: 8px 0; }
+    ul, ol { padding-left: 20px; }
+    code { font-size: 14px; overflow-wrap: anywhere; }
     .meta { color: var(--muted); font-size: 14px; }
     nav { margin: 16px 0 0; font-size: 14px; }
     a { color: var(--link); }
@@ -34,41 +35,49 @@
     <ul>
       <li>일감은 내 컴퓨터에서만 동작하는 앱입니다. 운영자의 서버가 없고, 운영자는 사용자의 데이터를 받거나 보관하지 않습니다.</li>
       <li>회원 가입, 광고, 사용 통계 수집, 추적이 없습니다.</li>
-      <li>AI 정리 기능을 쓸 때에만, 넣은 자료가 사용자가 고른 AI 회사로 전송됩니다.</li>
+      <li>AI 기능을 쓸 때에만, 넣은 자료가 사용자가 고른 AI 회사로 전송됩니다. 마이크 받아쓰기는 내 컴퓨터 안에서만 하도록 고를 수 있습니다.</li>
     </ul>
 
     <h2>내 컴퓨터에 저장되는 것</h2>
     <ul>
-      <li><strong>일감, 프로젝트, 정리 기록, 설정</strong>: 내 컴퓨터의 앱 데이터 폴더에 있는 데이터베이스 파일에 저장됩니다.</li>
+      <li><strong>일감, 프로젝트, 정리 기록, Claude 앱으로 넘긴 글, 설정</strong>: 내 컴퓨터의 앱 데이터 폴더에 있는 데이터베이스 파일에 저장됩니다.</li>
       <li><strong>AI API 키</strong>: 운영체제의 보안 저장소(Windows 자격 증명 관리자, macOS 키체인)에 저장됩니다.</li>
-      <li><strong>넣은 원본 자료</strong>(붙여넣은 글, 파일, 녹음): 저장하지 않습니다. AI가 만든 요약과 일감 제안, 그리고 제안의 근거로 인용한 짧은 원문 구절만 정리 기록에 남습니다. 마이크 녹음은 받아쓰는 동안 잠시 임시 파일로 두었다가 바로 지웁니다.</li>
+      <li><strong>AI 정리에 넣은 원본 자료</strong>(붙여넣은 글, 파일, 녹음): 저장하지 않습니다. AI가 만든 요약과 일감 제안, 그리고 제안의 근거로 인용한 짧은 원문 구절만 정리 기록에 남습니다. 마이크 녹음은 받아쓰는 동안 잠시 임시 파일로 두었다가 바로 지웁니다.</li>
     </ul>
-    <p>앱을 지우거나 앱 데이터 폴더를 지우면 이 데이터도 함께 지워집니다.</p>
+
+    <h3>데이터를 모두 지우려면</h3>
+    <p>앱을 지워도 저장된 키와 데이터 폴더는 남을 수 있습니다. 모두 지우려면 이렇게 합니다.</p>
+    <ol>
+      <li>앱의 설정에서 AI마다 "저장된 키 지우기"를 누릅니다. 이미 앱을 지웠다면 Windows 자격 증명 관리자나 macOS 키체인에서 이름에 ilgam이 들어간 항목을 지웁니다.</li>
+      <li>Windows: 앱을 제거할 때 앱 데이터도 지우는 항목을 고릅니다. 이미 제거했다면 <code>%APPDATA%\com.formicslab.ilgam</code> 폴더를 지웁니다.</li>
+      <li>macOS: 앱을 휴지통으로 옮기고 <code>~/Library/Application Support/com.formicslab.ilgam</code> 폴더를 지웁니다. App Store에서 받은 앱은 <code>~/Library/Containers/com.formicslab.ilgam</code> 폴더입니다.</li>
+    </ol>
 
     <h2>이 컴퓨터에서 받아쓰기와 Claude 앱으로 넘기기</h2>
     <ul>
-      <li><strong>이 컴퓨터에서 받아쓰기</strong>: 설정에서 이 방식을 고르거나 OpenAI·Gemini 키가 없으면 마이크 소리를 내 컴퓨터 안에서 글로 바꿉니다. 소리와 받아쓴 글은 어디로도 전송되지 않습니다. GitHub에서 받은 앱은 받아쓰기 모델 파일을 처음 한 번 huggingface.co에서 내려받으며, 이때 그 사이트에 일반적인 접속 정보(IP 주소 등)가 전달됩니다. 앱 스토어에서 받은 앱에는 모델이 들어 있어 내려받지 않습니다.</li>
-      <li><strong>Claude 앱으로 넘긴 글</strong>: "Claude 앱으로 넘기기"를 누르면 그 글이 내 컴퓨터의 데이터베이스에 보관됩니다. Claude 앱이 가져가 정리를 끝내면 원문은 지워지고 요약만 남습니다. 정리 전에는 앱에서 직접 지울 수 있습니다. Claude 앱이 읽은 내용에는 Anthropic의 정책이 적용됩니다.</li>
+      <li><strong>이 컴퓨터에서 받아쓰기</strong>: 설정에서 "이 컴퓨터"를 고르거나 OpenAI·Gemini 키가 없으면 마이크 소리를 내 컴퓨터 안에서 글로 바꿉니다. 이때 소리는 어디로도 전송되지 않습니다. "이 컴퓨터"를 골랐는데 받아쓸 수 없는 상태이면(모델이 없거나 컴퓨터가 지원하지 않을 때) 다른 곳으로 보내지 않고 안 된다고 알립니다. AVX2를 지원하는 CPU가 필요하고, Mac은 macOS 13.3 이상이어야 합니다. 화자 구분은 되지 않습니다.</li>
+      <li><strong>받아쓰기 모델 내려받기</strong>: GitHub에서 받은 앱은 모델 파일을 처음 한 번 huggingface.co에서 내려받습니다. 앱 스토어에서 받은 앱에는 기본 모델이 들어 있습니다. 설정에서 고품질 모델을 고르면 어느 앱이든 huggingface.co에서 내려받습니다. 내려받을 때 그 사이트에 일반적인 접속 정보(IP 주소 등)가 전달됩니다.</li>
+      <li><strong>Claude 앱으로 넘긴 글</strong>: "Claude 앱으로 넘기기"를 누르면 그 글이 내 컴퓨터의 데이터베이스에 보관됩니다. 연결해 둔 Claude 앱이 글을 읽고 정리하면 요약은 정리 기록에 저장되고, 원문은 "정리됨"으로 표시되어 남습니다. 원문은 앱에서 직접 지울 때까지 남습니다(아직 정리되지 않은 글을 입력 칸으로 되가져오면 그때 지워집니다). Claude 앱은 원문을 지울 수 없습니다. Claude 앱이 읽은 내용에는 Anthropic의 정책이 적용됩니다.</li>
     </ul>
 
     <h2>외부로 전송되는 것</h2>
-    <p>AI 정리, 녹음 받아쓰기, 마이크 받아쓰기를 실행하면 그때 넣은 자료가 사용자가 설정에서 고른 AI 회사로, 사용자 본인의 API 키를 써서 직접 전송됩니다. 운영자를 거치지 않습니다.</p>
+    <p>AI 정리나 녹음 받아쓰기를 실행하면 그때 넣은 자료가 사용자가 고른 AI 회사로, 사용자 본인의 API 키를 써서 직접 전송됩니다. 마이크 받아쓰기도 OpenAI나 Gemini로 할 때는 같습니다. 운영자를 거치지 않습니다.</p>
     <table>
-      <tr><th>전송되는 것</th><td>붙여넣은 글, 고른 파일(문서, 이미지, PDF)의 내용, 녹음 파일, 마이크로 녹음한 소리</td></tr>
-      <tr><th>받는 곳</th><td>사용자가 고른 곳: Anthropic(Claude), OpenAI, Google(Gemini)</td></tr>
+      <tr><th>전송되는 것</th><td>붙여넣은 글, 고른 파일(문서, 이미지, PDF)의 이름과 내용, 녹음 파일, OpenAI나 Gemini로 받아쓸 때의 마이크 소리</td></tr>
+      <tr><th>받는 곳</th><td>사용자가 고른 곳: Anthropic(Claude), OpenAI, Google(Gemini). 녹음 파일은 OpenAI와 Google만 받아쓸 수 있어서, 마이크 받아쓰기를 "이 컴퓨터"로 골랐어도 키가 있는 쪽으로 전송됩니다.</td></tr>
       <tr><th>목적</th><td>요약, 일감 추출, 음성을 글로 바꾸기, 화자 구분</td></tr>
-      <tr><th>전송되지 않는 것</th><td>일감 목록, 프로젝트, 설정, 다른 파일. AI 기능을 실행하지 않으면 아무것도 전송되지 않습니다.</td></tr>
+      <tr><th>전송되지 않는 것</th><td>일감 목록, 프로젝트, 설정, 다른 파일, 이 컴퓨터에서 받아쓰는 마이크 소리. AI 기능을 실행하지 않으면 넣은 자료도 전송되지 않습니다.</td></tr>
     </table>
     <p>전송된 자료를 각 회사가 어떻게 다루고 얼마나 보관하는지는 그 회사의 약관과 개인정보 처리방침을 따릅니다. 회의나 통화처럼 다른 사람의 말이 담긴 자료를 넣거나 녹음할 때에는 그 사람의 동의를 받는 것은 사용자의 책임입니다.</p>
 
     <h3>마이크</h3>
-    <p>마이크는 받아쓰기 버튼을 눌러 녹음하는 동안에만 켜집니다. 녹음한 소리는 받아쓰기를 위해 위 AI 회사로 전송되며, 앱에 따로 보관하지 않습니다.</p>
+    <p>마이크는 받아쓰기 버튼을 눌러 녹음하는 동안에만 켜집니다. 이 컴퓨터에서 받아쓸 때는 소리가 밖으로 나가지 않고, OpenAI나 Gemini로 받아쓸 때는 그 회사로 전송됩니다. 녹음한 소리는 앱에 따로 보관하지 않습니다.</p>
 
     <h3>업데이트 확인</h3>
     <p>GitHub에서 내려받은 버전은 앱을 켤 때 GitHub에 새 버전이 있는지 확인합니다. 이때 GitHub는 일반적인 접속 정보(IP 주소 등)를 볼 수 있습니다. 스토어에서 받은 버전은 이 확인을 하지 않고 스토어가 업데이트합니다.</p>
 
     <h3>Claude 데스크톱 앱 연결</h3>
-    <p>사용자가 직접 연결을 설정한 경우에만, 내 컴퓨터의 Claude 앱이 일감과 프로젝트를 읽고 추가하거나 고칠 수 있습니다. 이 과정에서 Claude가 읽은 내용은 Anthropic의 정책에 따라 처리됩니다.</p>
+    <p>사용자가 직접 연결을 설정한 경우에만, 내 컴퓨터의 Claude 앱이 일감, 프로젝트 이름, 넘긴 글을 읽고, 일감을 추가하거나 고치고, 정리 기록을 저장할 수 있습니다. 지우는 것은 할 수 없습니다. 이 과정에서 Claude가 읽은 내용은 Anthropic의 정책에 따라 처리됩니다.</p>
 
     <h2>어린이</h2>
     <p>일감은 어린이를 대상으로 하지 않으며, 어린이의 개인정보를 알면서 수집하지 않습니다.</p>
@@ -91,41 +100,49 @@
     <ul>
       <li>Ilgam runs only on your computer. The operator has no server and does not receive or store your data.</li>
       <li>There are no accounts, ads, analytics or tracking.</li>
-      <li>Only when you use the AI features, the material you put in is sent to the AI company you chose.</li>
+      <li>Only when you use the AI features, the material you put in is sent to the AI company you chose. You can choose to keep microphone dictation entirely on your computer.</li>
     </ul>
 
     <h2>What is stored on your computer</h2>
     <ul>
-      <li><strong>Tasks, projects, summaries and settings</strong>: stored in a database file in the app's data folder on your computer.</li>
+      <li><strong>Tasks, projects, summaries, notes handed off to the Claude app, and settings</strong>: stored in a database file in the app's data folder on your computer.</li>
       <li><strong>AI API keys</strong>: stored in your operating system's secure storage (Windows Credential Manager, macOS Keychain).</li>
-      <li><strong>The original material you put in</strong> (pasted text, files, recordings): not stored. Only the summary and suggested tasks written by the AI are kept, along with the short quotes it cites as evidence for a task. Microphone recordings are held in a temporary file while they are transcribed and deleted right after.</li>
+      <li><strong>The original material you put into AI summary</strong> (pasted text, files, recordings): not stored. Only the summary and suggested tasks written by the AI are kept, along with the short quotes it cites as evidence for a task. Microphone recordings are held in a temporary file while they are transcribed and deleted right after.</li>
     </ul>
-    <p>Removing the app or its data folder removes this data.</p>
+
+    <h3>How to remove everything</h3>
+    <p>Saved keys and the data folder can remain after you remove the app. To remove everything:</p>
+    <ol>
+      <li>In the app's Settings, press "Remove saved key" for each AI. If the app is already gone, delete the entries with ilgam in their name from Windows Credential Manager or the macOS Keychain.</li>
+      <li>Windows: when you uninstall the app, choose the option that also deletes the application data. If you have already uninstalled it, delete the folder <code>%APPDATA%\com.formicslab.ilgam</code>.</li>
+      <li>macOS: move the app to the Trash and delete the folder <code>~/Library/Application Support/com.formicslab.ilgam</code>. For the App Store version the folder is <code>~/Library/Containers/com.formicslab.ilgam</code>.</li>
+    </ol>
 
     <h2>On-device transcription and handing off to the Claude app</h2>
     <ul>
-      <li><strong>On-device transcription</strong>: if you choose it in Settings, or have no OpenAI or Gemini key, microphone audio is turned into text on your computer. Neither the audio nor the text is sent anywhere. The app downloaded from GitHub fetches the transcription model file once from huggingface.co, which receives ordinary connection information (such as your IP address) when you download it. The app from an app store ships with the model and downloads nothing.</li>
-      <li><strong>Notes handed off to the Claude app</strong>: when you press "Hand off to Claude app", that text is kept in the database on your computer. Once the Claude app has picked it up and finished, the original text is deleted and only the summary remains. Until then you can delete it in the app. What the Claude app reads is covered by Anthropic's policies.</li>
+      <li><strong>On-device transcription</strong>: if you choose "This computer" in Settings, or have no OpenAI or Gemini key, microphone audio is turned into text on your computer. The audio is not sent anywhere. If you chose "This computer" and it cannot run (the model is missing or the computer does not support it), the app says so instead of sending the audio elsewhere. It needs a CPU with AVX2 and, on a Mac, macOS 13.3 or later. Speakers are not labeled.</li>
+      <li><strong>Downloading the transcription model</strong>: the app downloaded from GitHub fetches the model file once from huggingface.co. The app from an app store ships with the standard model. If you choose the high-quality model in Settings, either app downloads it from huggingface.co. That site receives ordinary connection information (such as your IP address) when you download from it.</li>
+      <li><strong>Notes handed off to the Claude app</strong>: when you press "Hand off to Claude app", that text is kept in the database on your computer. When the Claude app you connected has read and summarized it, the summary is saved in History and the original text stays, marked as summarized. The original text stays until you delete it in the app (bringing a note that is not yet summarized back to the input box also removes it). The Claude app cannot delete it. What the Claude app reads is covered by Anthropic's policies.</li>
     </ul>
 
     <h2>What is sent out</h2>
-    <p>When you run AI summary, recording transcription or microphone dictation, the material you put in at that moment is sent directly to the AI company selected in Settings, using your own API key. It does not pass through the operator.</p>
+    <p>When you run AI summary or transcribe a recording, the material you put in at that moment is sent directly to the AI company you chose, using your own API key. The same applies to microphone dictation when it uses OpenAI or Gemini. It does not pass through the operator.</p>
     <table>
-      <tr><th>What is sent</th><td>Pasted text, the contents of files you choose (documents, images, PDFs), recordings, and audio recorded with the microphone</td></tr>
-      <tr><th>Recipient</th><td>The one you choose: Anthropic (Claude), OpenAI, Google (Gemini)</td></tr>
+      <tr><th>What is sent</th><td>Pasted text, the names and contents of files you choose (documents, images, PDFs), recordings, and microphone audio when dictation uses OpenAI or Gemini</td></tr>
+      <tr><th>Recipient</th><td>The one you choose: Anthropic (Claude), OpenAI, Google (Gemini). Only OpenAI and Google can transcribe recording files, so those files are sent to whichever has a key, even if you chose "This computer" for dictation.</td></tr>
       <tr><th>Purpose</th><td>Summarizing, extracting tasks, turning speech into text, labeling speakers</td></tr>
-      <tr><th>Not sent</th><td>Your task list, projects, settings or any other file. Nothing is sent unless you run an AI feature.</td></tr>
+      <tr><th>Not sent</th><td>Your task list, projects, settings, any other file, or microphone audio transcribed on this computer. The material you put in is not sent unless you run an AI feature.</td></tr>
     </table>
     <p>How each company handles and retains that material is governed by its own terms and privacy policy. When you put in or record material that contains other people's words, such as meetings or calls, getting their consent is your responsibility.</p>
 
     <h3>Microphone</h3>
-    <p>The microphone is on only while you are recording with the dictation button. The recorded audio is sent to the AI company above for transcription and is not kept by the app.</p>
+    <p>The microphone is on only while you are recording with the dictation button. When dictation runs on this computer the audio does not leave it; when it uses OpenAI or Gemini the audio is sent to that company. The app does not keep the recorded audio.</p>
 
     <h3>Update checks</h3>
     <p>Builds downloaded from GitHub check GitHub for a newer version when the app starts. GitHub can see ordinary connection information such as your IP address. Store builds do not make this check; the store updates them.</p>
 
     <h3>Claude desktop app connection</h3>
-    <p>Only if you set up the connection yourself, the Claude app on your computer can read, add and edit your tasks and projects. What Claude reads is handled under Anthropic's policies.</p>
+    <p>Only if you set up the connection yourself, the Claude app on your computer can read your tasks, project names and handed-off notes, add and edit tasks, and save summaries. It cannot delete anything. What Claude reads is handled under Anthropic's policies.</p>
 
     <h2>Children</h2>
     <p>Ilgam is not directed at children and does not knowingly collect children's personal information.</p>

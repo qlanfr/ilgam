@@ -266,15 +266,57 @@ pub struct Settings {
     pub has_openai_key: bool,
     #[serde(default)]
     pub has_gemini_key: bool,
+    /// 녹음 파일을 받아쓸 때 먼저 쓸 AI(openai, gemini). transcriber가 "local"이어도 그 전에 고른 쪽을 기억한다.
+    /// 화면에 알려 주기만 하는 값이다. 저장은 save_settings가 transcriber를 보고 한다.
+    #[serde(default)]
+    pub cloud_transcriber: String,
     /// 이 컴퓨터에서 받아쓸 때 쓸 모델(small, turbo)
     #[serde(default)]
     pub local_model: String,
-    /// 고른 모델을 이미 내려받았는지
+    /// 이 컴퓨터에서 받아쓸 말: 빈 문자열(화면 언어와 같게), auto(자동 감지), ko, en, ja, zh
+    #[serde(default)]
+    pub local_lang: String,
+    /// 이 컴퓨터에서 받아쓸 수 있는 모델 파일이 있는지. 고른 모델이 없어도 받아 둔 다른 모델이 있으면 true다.
     #[serde(default)]
     pub has_local_model: bool,
+    /// 지금 마이크 받아쓰기에 쓰이는 엔진: "local"(이 컴퓨터), "cloud"(OpenAI·Gemini), "none"(지금은 받아쓸 수 없음)
+    #[serde(default)]
+    pub stt_engine: String,
+    /// 받아쓰기 모델만 받으면 이 컴퓨터에서 받아쓸 수 있는 상태인지
+    #[serde(default)]
+    pub stt_need_model: bool,
+    /// 이 컴퓨터에서 받아쓰기 엔진을 돌릴 수 없는 이유(화면에 보일 문구). 돌릴 수 있으면 빈 문자열.
+    #[serde(default)]
+    pub stt_local_reason: String,
 }
 
 pub const LANGS: [&str; 4] = ["ko", "en", "ja", "zh"];
+
+/// "이 컴퓨터에서 받아쓸 말" 설정으로 올바른 값인지.
+fn local_lang_ok(l: &str) -> bool {
+    l.is_empty() || l == "auto" || LANGS.contains(&l)
+}
+
+/// 이 컴퓨터에서 받아쓸 때 엔진에 알려 줄 언어. 따로 고르지 않았으면 화면 언어를 따른다.
+/// 화면은 영어로 쓰면서 회의는 한국어로 하는 사람도 있어 따로 고를 수 있게 했다. 틀린 언어를 알려 주면 엉뚱한 글이 나온다.
+fn dictation_lang(local_lang: &str, ui_lang: &str) -> String {
+    match (local_lang, ui_lang) {
+        ("", "") => "ko",
+        ("", ui) => ui,
+        (chosen, _) => chosen,
+    }
+    .to_string()
+}
+
+/// 녹음 파일을 받아쓸 때 먼저 쓸 AI. "녹음 받아쓰기"가 "이 컴퓨터"이면 그 전에 고른 쪽을 쓴다.
+/// 이 컴퓨터에서는 마이크로 말한 것만 받아쓸 수 있고, 녹음 파일은 언제나 OpenAI나 Gemini가 받아쓰기 때문이다.
+fn cloud_choice(c: &Connection) -> String {
+    ["transcriber", "cloud_transcriber"]
+        .iter()
+        .filter_map(|k| db::get_setting(c, k))
+        .find(|v| v == "openai" || v == "gemini")
+        .unwrap_or_else(|| "openai".to_string())
+}
 
 fn load_settings(c: &Connection) -> Settings {
     let get = |k: &str, d: &str| db::get_setting(c, k).filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string());
@@ -291,21 +333,38 @@ fn load_settings(c: &Connection) -> Settings {
         has_claude_key: key_get("claude").is_some(),
         has_openai_key: key_get("openai").is_some(),
         has_gemini_key: key_get("gemini").is_some(),
+        cloud_transcriber: cloud_choice(c),
         local_model: db::get_setting(c, "local_model").filter(|m| stt::model(m).is_some()).unwrap_or_else(|| "small".to_string()),
+        local_lang: db::get_setting(c, "local_lang").filter(|l| local_lang_ok(l)).unwrap_or_default(),
+        // 아래 네 값은 settings_view가 채운다.
         has_local_model: false,
+        stt_engine: String::new(),
+        stt_need_model: false,
+        stt_local_reason: String::new(),
     }
 }
 
-/// 설정에 "고른 모델을 받아 두었는지"까지 채워 화면에 돌려준다.
+/// 설정에 지금 마이크 받아쓰기가 어떻게 되는지(쓸 수 있는 모델이 있는지, 어느 엔진을 쓰는지)까지 채워 화면에 돌려준다.
+/// 엔진은 transcribe_chunk와 같은 규칙(decide)으로 정하므로, 화면이 알려 주는 것과 실제 동작이 같다.
 fn settings_view(c: &Connection, models: &stt::ModelDirs) -> Settings {
     let mut s = load_settings(c);
-    s.has_local_model = stt::model(&s.local_model).is_some_and(|m| models.find(m).is_some());
+    let reason = stt::unsupported();
+    s.has_local_model = usable_model(&s.local_model, |m| models.find(m).is_some()).is_some();
+    let pick = decide(&s.transcriber, s.has_openai_key || s.has_gemini_key, s.has_local_model, reason.is_none());
+    s.stt_engine = pick.engine().to_string();
+    s.stt_need_model = pick == Pick::NeedModel;
+    s.stt_local_reason = reason.unwrap_or("").to_string();
     s
 }
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
     Ok(settings_view(&conn(&state), &state.models))
+}
+
+/// 저장할 모델 이름이 올바른지. 화자 구분 모델 이름만은 비워 둘 수 있다(비우면 화자를 구분하지 않는다).
+fn model_name_ok(key: &str, name: &str) -> bool {
+    (key == "openai_diarize_model" && name.is_empty()) || ai::valid_model(name)
 }
 
 /// 키 값: 생략(null)이면 그대로 두고, 빈 문자열이면 지우고, 값이 있으면 바꾼다.
@@ -327,7 +386,10 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
     if !ai::PROVIDERS.contains(&settings.provider.as_str()) {
         return Err("기본 AI 값이 올바르지 않습니다.".into());
     }
-    if !["openai", "gemini", "local"].contains(&settings.transcriber.as_str()) || stt::model(&settings.local_model).is_none() {
+    if !["openai", "gemini", "local"].contains(&settings.transcriber.as_str())
+        || stt::model(&settings.local_model).is_none()
+        || !local_lang_ok(&settings.local_lang)
+    {
         return Err("받아쓰기 설정 값이 올바르지 않습니다.".into());
     }
     let models = [
@@ -337,8 +399,8 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
         ("openai_diarize_model", &settings.openai_diarize_model),
         ("gemini_model", &settings.gemini_model),
     ];
-    for (_, m) in models {
-        if !ai::valid_model(m.trim()) {
+    for (key, m) in models {
+        if !model_name_ok(key, m.trim()) {
             return Err("모델 이름에는 영문, 숫자, '.', '-', '_'만 쓸 수 있습니다.".into());
         }
     }
@@ -353,8 +415,11 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
     }
     let c = conn(&state);
     db::set_setting(&c, "provider", &settings.provider).map_err(db_err)?;
+    // "이 컴퓨터"로 바꾸면 지금까지 고른 AI가 지워지므로, 덮어쓰기 전에 따로 적어 둔다.
+    db::set_setting(&c, "cloud_transcriber", &cloud_choice(&c)).map_err(db_err)?;
     db::set_setting(&c, "transcriber", &settings.transcriber).map_err(db_err)?;
     db::set_setting(&c, "local_model", &settings.local_model).map_err(db_err)?;
+    db::set_setting(&c, "local_lang", &settings.local_lang).map_err(db_err)?;
     for (k, m) in models {
         db::set_setting(&c, k, m.trim()).map_err(db_err)?;
     }
@@ -466,7 +531,7 @@ fn open_link(app: AppHandle, kind: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(|_| "링크를 열지 못했습니다.".to_string())
 }
 
-/// 받아쓰기 엔진: 설정에서 고른 쪽에 키가 없으면 다른 쪽을 쓴다.
+/// OpenAI와 Gemini 중 받아쓰기에 쓸 쪽: 설정에서 고른 쪽에 키가 없으면 다른 쪽을 쓴다.
 fn pick_transcriber(s: &Settings) -> Option<AiConfig> {
     let make = |p: &str| {
         key_get(p).map(|key| AiConfig {
@@ -475,7 +540,7 @@ fn pick_transcriber(s: &Settings) -> Option<AiConfig> {
             key,
         })
     };
-    let (first, second) = if s.transcriber == "gemini" { ("gemini", "openai") } else { ("openai", "gemini") };
+    let (first, second) = if s.cloud_transcriber == "gemini" { ("gemini", "openai") } else { ("openai", "gemini") };
     make(first).or_else(|| make(second))
 }
 
@@ -485,16 +550,102 @@ enum SttEngine {
 }
 
 const NO_ENGINE: &str = "받아쓰기를 쓰려면 설정에서 이 컴퓨터용 받아쓰기 모델을 받거나 OpenAI 또는 Gemini 키를 입력해 주세요.";
+const NEED_MODEL: &str = "이 컴퓨터용 받아쓰기 모델이 없습니다. 모델을 받은 뒤 다시 시도해 주세요.";
+const LOCAL_ONLY: &str = "이 컴퓨터에서 받아쓰도록 설정되어 있어 녹음을 보내지 않았습니다.";
 
-/// 마이크 받아쓰기 엔진: 설정에서 "이 컴퓨터"를 골랐고 모델이 있으면 그것을, 아니면 키가 있는 AI를, 그것도 없으면 받아 둔 모델을 쓴다.
-fn pick_engine(s: &Settings, models: &stt::ModelDirs) -> Option<SttEngine> {
-    let local = stt::model(&s.local_model).filter(|m| models.find(m).is_some());
-    if s.transcriber == "local" {
-        if let Some(m) = local {
-            return Some(SttEngine::Local(m));
+/// 마이크 받아쓰기를 어디서 할지 정한 결과.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Pick {
+    /// 이 컴퓨터에서 받아쓴다.
+    Local,
+    /// OpenAI나 Gemini에 보내 받아쓴다.
+    Cloud,
+    /// 받아쓰기 모델만 받으면 이 컴퓨터에서 받아쓸 수 있다.
+    NeedModel,
+    /// "이 컴퓨터"를 골랐는데 이 컴퓨터에서는 받아쓰기 엔진을 돌릴 수 없다.
+    Unsupported,
+    /// 키도 없고 이 컴퓨터에서 받아쓰기 엔진을 돌릴 수도 없다.
+    Nothing,
+}
+
+impl Pick {
+    /// 설정 화면에 알려 주는 이름. 지금 받아쓸 수 없는 경우는 모두 "none"이다.
+    fn engine(self) -> &'static str {
+        match self {
+            Pick::Local => "local",
+            Pick::Cloud => "cloud",
+            Pick::NeedModel | Pick::Unsupported | Pick::Nothing => "none",
         }
     }
-    pick_transcriber(s).map(SttEngine::Cloud).or(local.map(SttEngine::Local))
+}
+
+/// 마이크 받아쓰기를 어디서 할지 정한다. 키체인이나 파일을 보지 않고 받은 값만으로 정한다.
+/// - transcriber: 설정의 "녹음 받아쓰기" 값(openai, gemini, local)
+/// - cloud_key: OpenAI나 Gemini 키가 저장되어 있는지
+/// - local_model: 쓸 수 있는 이 컴퓨터용 모델 파일이 있는지
+/// - local_ok: 이 컴퓨터에서 받아쓰기 엔진을 돌릴 수 있는지
+///
+/// "이 컴퓨터"(local)를 골랐으면 키가 있든, 모델이 없든, 엔진을 돌릴 수 없든 Cloud가 되지 않는다.
+/// 마이크 소리를 밖으로 보내지 않겠다는 선택이므로, 안 되면 다른 곳으로 보내는 대신 안 된다고 알린다.
+fn decide(transcriber: &str, cloud_key: bool, local_model: bool, local_ok: bool) -> Pick {
+    // 이 컴퓨터에서 받아쓸 수 있는 형편. 엔진을 돌릴 수 없으면 None.
+    let local = match (local_ok, local_model) {
+        (true, true) => Some(Pick::Local),
+        (true, false) => Some(Pick::NeedModel),
+        (false, _) => None,
+    };
+    if transcriber == "local" {
+        local.unwrap_or(Pick::Unsupported)
+    } else if cloud_key {
+        Pick::Cloud
+    } else {
+        local.unwrap_or(Pick::Nothing)
+    }
+}
+
+/// 쓸 수 있는 이 컴퓨터용 모델. 고른 모델을 받아 두었으면 그것을, 아니면 받아 둔 다른 모델을 쓴다.
+/// 고품질 모델을 골랐지만 기본 모델만 받아 둔 사용자도 이 컴퓨터에서 받아쓸 수 있게 하려는 것이다.
+/// ready는 그 모델의 파일이 준비되어 있는지 알려 주는 함수.
+fn usable_model(chosen: &str, ready: impl Fn(&stt::Model) -> bool) -> Option<&'static stt::Model> {
+    stt::model(chosen).filter(|&m| ready(m)).or_else(|| stt::MODELS.iter().find(|&m| ready(m)))
+}
+
+/// 설정에 저장된 "녹음 받아쓰기" 값. 고른 적이 없으면 None, 읽지 못했으면 오류다.
+/// db::get_setting은 읽지 못한 것도 "값 없음"으로 돌려주므로 여기서는 쓰지 않는다.
+fn chosen_transcriber(c: &Connection) -> Result<Option<String>, String> {
+    use rusqlite::OptionalExtension;
+    let v: Option<String> = c
+        .query_row("SELECT value FROM settings WHERE key=?1", ["transcriber"], |r| r.get(0))
+        .optional()
+        .map_err(db_err)?;
+    Ok(v.filter(|t| !t.is_empty()))
+}
+
+/// 마이크 소리를 다루는 명령(transcribe_chunk, transcribe_recording)이 쓰는 설정.
+/// load_settings는 읽지 못한 값을 기본값으로 채우는데, "녹음 받아쓰기"의 기본값은 OpenAI다. 그대로 쓰면 "이 컴퓨터"를 고른
+/// 사용자의 소리가 읽기 오류 한 번에 밖으로 나갈 수 있어서, 이 값만은 읽지 못하면 받아쓰지 않고 오류로 끝낸다.
+fn mic_settings(c: &Connection) -> Result<Settings, String> {
+    let chosen = chosen_transcriber(c)?;
+    let mut s = load_settings(c);
+    if let Some(t) = chosen {
+        s.transcriber = t;
+    }
+    Ok(s)
+}
+
+/// 마이크 받아쓰기에 쓸 엔진. 지금 받아쓸 수 없으면 사용자에게 보일 이유를 돌려준다.
+fn pick_engine(s: &Settings, models: &stt::ModelDirs) -> Result<SttEngine, String> {
+    let model = usable_model(&s.local_model, |m| models.find(m).is_some());
+    // "이 컴퓨터"를 골랐으면 AI 키는 꺼내 보지도 않는다.
+    let cloud = if s.transcriber == "local" { None } else { pick_transcriber(s) };
+    let reason = stt::unsupported();
+    match decide(&s.transcriber, cloud.is_some(), model.is_some(), reason.is_none()) {
+        Pick::Local => model.map(SttEngine::Local).ok_or_else(|| NEED_MODEL.to_string()),
+        Pick::Cloud => cloud.map(SttEngine::Cloud).ok_or_else(|| NO_ENGINE.to_string()),
+        Pick::NeedModel => Err(NEED_MODEL.into()),
+        Pick::Unsupported => Err(reason.unwrap_or(NO_ENGINE).into()),
+        Pick::Nothing => Err(NO_ENGINE.into()),
+    }
 }
 
 /// 이 컴퓨터에서 받아쓴다. 모델을 처음 불러올 때는 몇 초 걸린다.
@@ -509,7 +660,7 @@ async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, w
         let ctx = match cached {
             Some(ctx) => ctx,
             None => {
-                let file = dirs.find(m).ok_or_else(|| NO_ENGINE.to_string())?;
+                let file = dirs.find(m).ok_or_else(|| NEED_MODEL.to_string())?;
                 Arc::new(stt::load(&file, &dirs.user)?)
             }
         };
@@ -535,15 +686,14 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(bad());
     }
-    let s = load_settings(&conn(&state));
-    match pick_engine(&s, &state.models).ok_or_else(|| NO_ENGINE.to_string())? {
+    let s = mic_settings(&conn(&state))?;
+    match pick_engine(&s, &state.models)? {
         SttEngine::Cloud(cfg) => {
             let http = state.http.clone();
             ai::transcribe_wav(&http, &cfg, bytes).await
         }
         SttEngine::Local(m) => {
-            let lang = if s.lang.is_empty() { "ko".to_string() } else { s.lang.clone() };
-            transcribe_local(&state, m, bytes, lang).await
+            transcribe_local(&state, m, bytes, dictation_lang(&s.local_lang, &s.lang)).await
         }
     }
 }
@@ -625,6 +775,10 @@ async fn fetch_model(app: &AppHandle, dir: &std::path::Path, m: &'static stt::Mo
 #[tauri::command]
 async fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let m = stt::model(&id).ok_or_else(|| "받아쓰기 설정 값이 올바르지 않습니다.".to_string())?;
+    // 이 컴퓨터에서 엔진을 돌릴 수 없으면 받아도 쓸 수 없으니, 아무것도 받지 않고 이유를 알린다.
+    if let Some(why) = stt::unsupported() {
+        return Err(why.to_string());
+    }
     if state.models.find(m).is_some() {
         return Ok(());
     }
@@ -689,9 +843,20 @@ fn save_note(state: State<'_, AppState>, kind: String, text: String, project: Op
     db::insert_note(&c, &kind, &title, text, project).map_err(db_err)
 }
 
+/// 넘긴 글 목록. 기다리는 글이 먼저, Claude 앱이 정리를 끝낸 글(done)이 그 뒤에 오고, 각각 새로 넘긴 글이 먼저다.
+/// 정리가 끝난 글도 사용자가 지울 때까지 남아 있다.
 #[tauri::command]
 fn list_notes(state: State<'_, AppState>) -> Result<Vec<db::Note>, String> {
     db::list_notes(&conn(&state)).map_err(db_err)
+}
+
+/// 넘긴 글의 본문을 돌려준다. 화면은 그것을 입력 칸에 다시 넣는다.
+/// 아직 기다리는 글이면 목록에서 빠지고(넘긴 것을 거둔다), 정리가 끝난 글은 목록에 그대로 남는다.
+#[tauri::command]
+fn take_note(state: State<'_, AppState>, id: i64) -> Result<String, String> {
+    db::take_note(&conn(&state), id)
+        .map_err(db_err)?
+        .ok_or_else(|| "넘긴 글을 찾지 못했습니다.".to_string())
 }
 
 #[tauri::command]
@@ -712,6 +877,11 @@ impl Drop for TempFile {
 async fn transcribe_recording(state: State<'_, AppState>, audio: String, mime: String) -> Result<String, String> {
     use base64::Engine;
     let bad = || "녹음이 올바르지 않습니다.".to_string();
+    // "이 컴퓨터"에서 받아쓰도록 해 두었으면 키가 있어도 녹음을 밖으로 보내지 않는다. 받은 녹음을 풀어 보기 전에 먼저 확인한다.
+    let s = mic_settings(&conn(&state))?;
+    if s.transcriber == "local" {
+        return Err(LOCAL_ONLY.into());
+    }
     // 원본 48MB(base64로 64MB)까지 받는다. 32kbps 녹음으로 3시간쯤이다.
     if audio.len() > 64 * 1024 * 1024 {
         return Err("녹음이 너무 길어 화자를 구분하지 못했습니다.".into());
@@ -729,12 +899,9 @@ async fn transcribe_recording(state: State<'_, AppState>, audio: String, mime: S
     if bytes.len() < 1000 {
         return Err(bad());
     }
-    let (cfg, diarize) = {
-        let s = load_settings(&conn(&state));
-        let cfg = pick_transcriber(&s)
-            .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
-        (cfg, s.openai_diarize_model)
-    };
+    let cfg = pick_transcriber(&s)
+        .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
+    let diarize = s.openai_diarize_model;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let file = TempFile(std::env::temp_dir().join(format!("ilgam-rec-{}-{stamp}.{ext}", std::process::id())));
     std::fs::write(&file.0, &bytes).map_err(|_| "녹음을 임시로 저장하지 못했습니다.".to_string())?;
@@ -1005,6 +1172,7 @@ pub fn run() {
             delete_model,
             save_note,
             list_notes,
+            take_note,
             delete_note,
             cancel_analysis,
             widget_is_open,
@@ -1037,5 +1205,149 @@ mod tests {
         assert_eq!(v["tasks"][0]["assignee"], "김대리");
         assert_eq!(v["tasks"][0]["evidence"], "박 과장: 김대리님이 해 주세요");
         assert_eq!(v["count"], 2);
+    }
+
+    /// 마이크 받아쓰기 엔진 규칙표의 모든 줄: (받아쓰기 설정, 키 있음, 모델 있음, 엔진을 돌릴 수 있음) → 결과
+    #[test]
+    fn dictation_engine_follows_the_rule_table() {
+        let table = [
+            // "이 컴퓨터"를 골랐을 때: 키가 있든 없든 결과가 같고, Cloud는 없다.
+            ("local", false, true, true, Pick::Local),
+            ("local", true, true, true, Pick::Local),
+            ("local", false, false, true, Pick::NeedModel),
+            ("local", true, false, true, Pick::NeedModel),
+            ("local", false, true, false, Pick::Unsupported),
+            ("local", true, true, false, Pick::Unsupported),
+            ("local", false, false, false, Pick::Unsupported),
+            ("local", true, false, false, Pick::Unsupported),
+            // OpenAI나 Gemini를 골랐을 때: 키가 있으면 그쪽을 쓴다.
+            ("openai", true, true, true, Pick::Cloud),
+            ("openai", true, false, true, Pick::Cloud),
+            ("openai", true, true, false, Pick::Cloud),
+            ("openai", true, false, false, Pick::Cloud),
+            // 키가 없으면 이 컴퓨터에서 받아쓰고, 그것도 안 되면 무엇이 모자란지 알린다.
+            ("openai", false, true, true, Pick::Local),
+            ("openai", false, false, true, Pick::NeedModel),
+            ("openai", false, true, false, Pick::Nothing),
+            ("openai", false, false, false, Pick::Nothing),
+        ];
+        for (transcriber, cloud_key, local_model, local_ok, expect) in table {
+            let case = format!("{transcriber}, 키 {cloud_key}, 모델 {local_model}, 엔진 {local_ok}");
+            let pick = decide(transcriber, cloud_key, local_model, local_ok);
+            assert_eq!(pick, expect, "{case}");
+            // Gemini를 골랐을 때도 OpenAI를 골랐을 때와 같다.
+            if transcriber == "openai" {
+                assert_eq!(decide("gemini", cloud_key, local_model, local_ok), expect, "gemini: {case}");
+            }
+            // 받아쓸 수 없을 때 화면에 알릴 까닭은 "모델을 받으면 된다"와 "이 컴퓨터에서는 엔진을 돌릴 수 없다" 중 하나뿐이다.
+            match pick {
+                Pick::NeedModel => assert!(local_ok, "{case}"),
+                Pick::Unsupported | Pick::Nothing => assert!(!local_ok, "{case}"),
+                Pick::Local | Pick::Cloud => {}
+            }
+        }
+    }
+
+    /// "이 컴퓨터"를 골랐으면 키가 있어도, 모델이 없어도, 엔진을 돌릴 수 없어도 마이크 소리를 AI 서버로 보내지 않는다.
+    #[test]
+    fn this_computer_never_sends_the_microphone_to_the_cloud() {
+        for cloud_key in [false, true] {
+            for local_model in [false, true] {
+                for local_ok in [false, true] {
+                    let case = format!("키 {cloud_key}, 모델 {local_model}, 엔진 {local_ok}");
+                    let pick = decide("local", cloud_key, local_model, local_ok);
+                    assert_ne!(pick, Pick::Cloud, "{case}");
+                    assert_ne!(pick.engine(), "cloud", "{case}");
+                    // 키가 있고 없고는 결과를 바꾸지 않는다.
+                    assert_eq!(pick, decide("local", !cloud_key, local_model, local_ok), "{case}");
+                }
+            }
+        }
+    }
+
+    /// 화면에는 지금 쓰이는 엔진만 알려 준다. 받아쓸 수 없는 경우는 모두 "none"이다.
+    #[test]
+    fn settings_name_the_engine_the_microphone_uses() {
+        assert_eq!(Pick::Local.engine(), "local");
+        assert_eq!(Pick::Cloud.engine(), "cloud");
+        for pick in [Pick::NeedModel, Pick::Unsupported, Pick::Nothing] {
+            assert_eq!(pick.engine(), "none", "{pick:?}");
+        }
+    }
+
+    /// 고른 모델을 받아 두었으면 그것을, 아니면 받아 둔 다른 모델을 쓴다.
+    #[test]
+    fn another_downloaded_model_is_used_when_the_chosen_one_is_missing() {
+        let id = |m: Option<&'static stt::Model>| m.map(|m| m.id);
+        assert_eq!(id(usable_model("small", |_| true)), Some("small"));
+        assert_eq!(id(usable_model("turbo", |_| true)), Some("turbo"));
+        assert_eq!(id(usable_model("turbo", |m| m.id == "small")), Some("small"));
+        assert_eq!(id(usable_model("small", |m| m.id == "turbo")), Some("turbo"));
+        assert_eq!(id(usable_model("small", |_| false)), None);
+        // 모르는 이름이 저장되어 있어도 받아 둔 모델을 쓴다.
+        assert_eq!(id(usable_model("", |m| m.id == "turbo")), Some("turbo"));
+    }
+
+    /// "녹음 받아쓰기" 설정을 읽지 못한 것을 "고른 적 없음"(기본값 OpenAI)으로 넘기지 않고 오류로 알린다.
+    #[test]
+    fn unreadable_dictation_setting_is_an_error_not_the_default() {
+        let c = Connection::open_in_memory().unwrap();
+        // 설정 표가 없어 읽을 수 없는 경우
+        assert_eq!(chosen_transcriber(&c), Err(DB_ERROR.to_string()));
+        c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        assert_eq!(chosen_transcriber(&c), Ok(None));
+        db::set_setting(&c, "transcriber", "local").unwrap();
+        assert_eq!(chosen_transcriber(&c), Ok(Some("local".to_string())));
+        db::set_setting(&c, "transcriber", "").unwrap();
+        assert_eq!(chosen_transcriber(&c), Ok(None));
+    }
+
+    /// 이 컴퓨터에서 받아쓸 말: 따로 고르면 그것을, 아니면 화면 언어를 쓴다.
+    #[test]
+    fn dictation_language_follows_the_screen_unless_chosen() {
+        assert_eq!(dictation_lang("", "ja"), "ja");
+        assert_eq!(dictation_lang("ko", "en"), "ko");
+        assert_eq!(dictation_lang("auto", "en"), "auto");
+        // 화면 언어를 아직 정하지 않았으면 한국어로 본다.
+        assert_eq!(dictation_lang("", ""), "ko");
+        for l in ["", "auto", "ko", "en", "ja", "zh"] {
+            assert!(local_lang_ok(l), "{l}");
+        }
+        for l in ["fr", "AUTO", "ko "] {
+            assert!(!local_lang_ok(l), "{l}");
+        }
+    }
+
+    /// "이 컴퓨터"를 골라도 녹음 파일을 받아쓸 AI는 그 전에 고른 쪽으로 남는다.
+    #[test]
+    fn choosing_this_computer_keeps_the_ai_for_audio_files() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        // save_settings가 하는 순서 그대로: 지금까지 고른 AI를 적어 둔 뒤 새 값으로 바꾼다.
+        let choose = |t: &str| {
+            db::set_setting(&c, "cloud_transcriber", &cloud_choice(&c)).unwrap();
+            db::set_setting(&c, "transcriber", t).unwrap();
+            cloud_choice(&c)
+        };
+        assert_eq!(cloud_choice(&c), "openai");
+        assert_eq!(choose("gemini"), "gemini");
+        assert_eq!(choose("local"), "gemini");
+        // "이 컴퓨터"인 채로 다른 설정을 다시 저장해도 그대로다.
+        assert_eq!(choose("local"), "gemini");
+        assert_eq!(choose("openai"), "openai");
+        assert_eq!(choose("local"), "openai");
+    }
+
+    /// 화자 구분 모델 이름만 비워 둘 수 있다(비우면 화자 구분을 끈다). 다른 모델 이름은 비울 수 없다.
+    #[test]
+    fn only_the_speaker_model_name_may_be_left_empty() {
+        assert!(model_name_ok("openai_diarize_model", ""));
+        assert!(model_name_ok("openai_diarize_model", "gpt-4o-transcribe-diarize"));
+        assert!(!model_name_ok("openai_diarize_model", "이름"));
+        for key in ["claude_model", "openai_model", "openai_transcribe_model", "gemini_model"] {
+            assert!(!model_name_ok(key, ""), "{key}");
+            assert!(model_name_ok(key, "model-1.5_x"), "{key}");
+            assert!(!model_name_ok(key, "a/b"), "{key}");
+        }
     }
 }
