@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
