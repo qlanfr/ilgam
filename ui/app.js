@@ -535,22 +535,29 @@ function cloudName() {
 const canLabel = () => recCloud() && (cloudName() !== PROVIDER.openai || !!(state.settings.openai_diarize_model || '').trim());
 /** 녹음 상태가 바뀐 것을 화면에 옮긴다. 통째로 다시 그리면 글을 고치던 자리나 설정에 넣던 키가 지워지므로 필요한 곳만 고친다. */
 function drawRec() { renderSide(); drawMic(); syncInbox(); }
-const joinText = (base, add) => (base.trim() ? base.replace(/\s+$/, '') + '\n' + add : add);
+/** 받아쓴 말을 다음 줄에 잇는다. 앞의 글은 끝의 빈칸까지 그대로 둔다. 빈칸을 지우면 거기 있던 커서가 받아쓴 줄로 밀려난다. */
+const joinText = (base, add) => (base ? base + '\n' + add : add);
 function recClock() {
   const s = Math.floor((Date.now() - rec.started) / 1000);
   return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 }
 // 한글처럼 글자를 조합해 넣는 중에 칸의 글을 바꾸면 쓰던 글자가 깨진다. 그동안 받아쓴 말은 모아 두었다가 조합이 끝나면 넣는다.
-// 입력기는 다음 글자를 칠 때까지 마지막 글자를 조합 중으로 두므로, 손을 멈춘 지 3초가 지나면 조합을 끝내고 넣는다.
-let composing = false, held = [], heldTimer = null, typedAt = 0;
+// 한글 입력기는 다음 글자를 칠 때까지 마지막 글자를 조합 중으로 두므로, 손을 멈춘 지 3초가 지나면 조합을 끝내고 넣는다.
+// 일본어와 중국어는 후보를 고르는 중일 수 있으므로 끝내지 않고 기다린다. 그동안 모아 둔 말도 쓰던 글과 함께 저장된다.
+let composing = false, composed = '', held = [], heldTimer = null, typedAt = 0;
 function flushHeld() {
   clearTimeout(heldTimer);
   if (!held.length) return;
   if (composing) {
+    if (!/^[ㄱ-ㆎ가-힣]*$/.test(composed)) return;
     const left = typedAt + 3000 - Date.now();
     if (left > 0) { heldTimer = setTimeout(flushHeld, left); return; }
     const ta = $('inbox-text');
-    if (ta && document.activeElement === ta && document.hasFocus()) { ta.blur(); ta.focus({ preventScroll: true }); } // 칸을 떠났다 돌아오면 조합하던 글자가 확정된다
+    if (ta && document.activeElement === ta && document.hasFocus()) {
+      const main = $('main'), at = [ta.scrollTop, main.scrollTop]; // 칸을 떠날 때 화면이 커서 자리로 튀므로 되돌린다
+      ta.blur(); ta.focus({ preventScroll: true }); // 칸을 떠났다 돌아오면 조합하던 글자가 확정된다
+      [ta.scrollTop, main.scrollTop] = at;
+    }
     composing = false;
   }
   const list = held; held = []; list.forEach(appendTranscript);
@@ -636,7 +643,7 @@ async function startRec() {
   catch { return toast(tr('마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.'), true); }
   finally { rec.starting = false; drawRec(); }
   // 권한 창을 보는 사이 창을 닫아 숨겼거나 요약하기, 넘기기를 눌렀으면 켜지 않는다. 이미 다른 일로 넘어갔는데 마이크만 켜지게 된다.
-  if (hidden || sends !== at || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
+  if (hidden || pending || sends !== at || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
   rec.stream = stream;
   // 마이크가 뽑히면(무선 이어폰이 끊기는 등) 거기까지 받아 적고 멈춘다. 직접 멈출 때는 이 이벤트가 오지 않는다.
   rec.stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {
@@ -796,7 +803,8 @@ function viewInbox() {
         h('textarea', { class: 'input', id: 'inbox-text', rows: '10', 'aria-label': tr('붙여넣을 내용'), value: ib.text, readonly: !!pending,
           placeholder: tr('메신저 대화나 회의 녹취록을 그대로 붙여넣으세요.'),
           oninput: (e) => { ib.text = e.target.value; typedAt = Date.now(); saveDraftSoon(); syncInbox(); },
-          oncompositionstart: () => { composing = true; typedAt = Date.now(); },
+          oncompositionstart: () => { composing = true; composed = ''; typedAt = Date.now(); },
+          oncompositionupdate: (e) => { composed = e.data || ''; },
           oncompositionend: () => { composing = false; setTimeout(flushHeld, 0); } }), // 마지막 글자가 칸에 들어간 다음에 넣는다
         mic,
         provider && h('div', { class: 'drop' },
@@ -1030,7 +1038,9 @@ function viewDocs() {
           pending > 0 && h('button', { class: 'btn', type: 'button', onclick: () => openReview(d) }, tr('일감 제안 {n}개 확인', { n: pending })),
           confirmButton(tr('삭제'), tr('정말 삭제'), async () => {
             await call('delete_doc', { id: d.id });
-            for (const k of ['review', 'next']) if (state.inbox[k] && state.inbox[k].doc.id === d.id) state.inbox[k] = null; // 지운 기록의 제안은 등록할 수 없다
+            const ib = state.inbox;
+            for (const k of ['review', 'next']) if (ib[k] && ib[k].doc.id === d.id) ib[k] = null; // 지운 기록의 제안은 등록할 수 없다
+            if (!ib.review) { ib.review = ib.next || null; ib.next = null; } // 기다리던 제안이 있으면 앞으로 옮긴다. 숨은 채 두면 나중에 닫을 때 새로 쓴 글이 지워진다
             toast(tr('기록을 삭제했습니다. 등록한 일감은 남아 있습니다.')); refresh(); }))),
       h('div', { class: 'meta' },
         h('span', {}, d.created_at.slice(0, 16)), h('span', { class: 'tag' }, KIND()[d.kind] || d.kind), h('span', {}, trMsg(d.source_label)),
@@ -1186,10 +1196,14 @@ function projectActions() {
     confirmButton(tr('프로젝트 삭제'), tr('삭제 확인 · 일감은 미분류로 남습니다'), async () => {
       await call('delete_project', { id: p.id }); state.project = 'all'; toast(tr('프로젝트를 삭제했습니다.')); refresh(); }));
 }
-let drawnDay = ''; // 마지막으로 그린 날. 날이 바뀌면 "오늘"과 "지남"을 다시 그려야 한다
-let stale = false; // 대화상자가 열려 있어 새로 고치지 못한 것이 있는지. 대화상자가 닫히면 그린다
+// 화면에 나온 자료와 마지막으로 그린 자료. 달라졌을 때만 다시 그린다. 그대로인데 그리면 쓰던 칸과 초점을 잃는다.
+// 날이 바뀌어도 "오늘"과 "지남"을 다시 그려야 하므로 날짜도 넣는다.
+const shown = () => JSON.stringify([today(), state.projects, state.tasks, state.docs]);
+const notesKey = () => JSON.stringify(state.notes.map((n) => [n.id, n.done]));
+let drawn = '', drawnNotes = '';
+let stale = false; // 대화상자가 열려 있어 새로 고치지 못한 것이 있는지. 대화상자가 닫히면 다시 본다
 function render() {
-  drawnDay = today();
+  drawn = shown(); drawnNotes = notesKey();
   document.querySelectorAll('.ghost-card').forEach((g) => g.remove()); // 끌던 중에 다시 그리면 따라다니던 카드가 남는다
   renderSide();
   const view = { board: viewBoard, calendar: viewCalendar, inbox: viewInbox, docs: viewDocs, settings: viewSettings }[state.view];
@@ -1220,31 +1234,24 @@ async function init() {
     if (on) toast(tr('위젯을 켰습니다. 이 창을 닫아도 위젯은 남아 있습니다.'));
   });
   // 다른 프로그램(Claude 연결 등)이 일감이나 기록을 바꿨을 수 있으니 창으로 돌아올 때 다시 불러온다.
-  const shown = () => JSON.stringify([state.projects, state.tasks, state.docs]);
-  const notesKey = () => JSON.stringify(state.notes.map((n) => [n.id, n.done]));
   const typing = () => !!document.querySelector('dialog[open]');
-  for (const id of ['task-dialog', 'project-dialog']) $(id).addEventListener('close', async () => {
-    if (!stale) return;
-    stale = false;
-    try { await loadAll(); } catch { return; /* call()이 이미 알렸다 */ }
-    if (state.view === 'settings') renderSide(); else render();
-  });
-  window.addEventListener('focus', async () => {
-    hidden = false;
-    if (T) invoke('widget_is_open').then(setWidget); // 위젯의 닫기 단추로 닫았을 수 있다
-    // 대화상자를 쓰는 중이거나 AI 정리 화면에서 분석·검토 중일 때만 건드리지 않는다. 다른 화면을 보고 있으면 검토를 열어 두었어도 새로 고친다.
-    const busy = () => typing() || (state.view === 'inbox' && (state.inbox.job || state.inbox.review));
-    const view = state.view;
+  // 대화상자를 쓰는 중이거나 AI 정리 화면에서 분석·검토 중일 때만 건드리지 않는다. 다른 화면을 보고 있으면 검토를 열어 두었어도 새로 고친다.
+  const busy = () => typing() || (state.view === 'inbox' && (state.inbox.job || state.inbox.review));
+  const sync = async () => {
     if (typing()) stale = true;
     if (busy() || !state.settings) return;
-    const before = shown(), notes = notesKey();
     try { await loadAll(); } catch { return; /* call()이 이미 알렸다 */ }
     if (typing()) stale = true;
     if (busy()) return renderSide();
     // 글이나 키를 입력하는 화면은 옆 메뉴만 고친다. AI 정리는 넘긴 글이 바뀌었을 때(Claude가 정리를 끝냈을 때)만 다시 그린다.
-    // 불러오는 사이에 다른 화면으로 옮겼으면 그 화면은 예전 자료로 그려져 있으므로 다시 그린다.
-    const redraw = state.view === 'settings' ? false : state.view === 'inbox' ? notesKey() !== notes : state.view !== view || shown() !== before || drawnDay !== today();
+    const redraw = state.view === 'settings' ? false : state.view === 'inbox' ? notesKey() !== drawnNotes : shown() !== drawn;
     if (redraw) render(); else renderSide();
+  };
+  for (const id of ['task-dialog', 'project-dialog']) $(id).addEventListener('close', () => { if (stale) { stale = false; sync(); } });
+  window.addEventListener('focus', () => {
+    hidden = false;
+    if (T) invoke('widget_is_open').then(setWidget); // 위젯의 닫기 단추로 닫았을 수 있다
+    sync();
   });
   await listen('model-progress', ({ payload: p }) => {
     if (!state.dl || state.dl.id !== p.id) return;

@@ -43,7 +43,7 @@ jobs:
         include:
           - os: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            # 인증서가 없어도 번들에 임시(ad-hoc) 서명을 한다. 서명이 아예 없으면 애플 실리콘 맥이 "손상되었다"며 막는다(scripts/check-mac-adhoc.sh).
+            # 인증서가 없어도 번들 전체에 임시(ad-hoc) 서명을 한다. 이유는 scripts/check-mac-adhoc.sh에 적었다.
             args: --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'
             files: >-
               src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
