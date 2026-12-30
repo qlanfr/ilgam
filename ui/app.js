@@ -184,8 +184,8 @@ async function installUpdate() {
     h('p', {}, tr('내려받는 동안 잠시 기다려 주세요. 끝나면 앱이 다시 시작됩니다.')),
     h('progress', { id: 'update-bar', max: '100', 'aria-label': tr('진행률') }),
     h('p', { class: 'hint', id: 'update-msg' }, tr('내려받는 중…'))));
-  dlg.showModal();
   try {
+    dlg.showModal();
     await saveDraft(); // 쓰던 글은 다시 켜졌을 때 그대로 나온다
     await call('install_update'); // 설치하면 앱이 다시 시작되어 돌아오지 않는다
     up.found = null; toast(tr('최신 버전입니다.')); // 그사이 릴리스가 내려가 설치할 것이 없어진 경우
@@ -345,7 +345,7 @@ function viewCalendar() {
   const first = new Date(y, m, 1);
   const startDay = new Date(y, m, 1 - first.getDay());
   const byDate = {};
-  for (const t of state.tasks.filter((t) => inScope(t) && t.due_date)) (byDate[t.due_date] ||= []).push(t);
+  for (const t of state.tasks.filter((t) => inScope(t) && t.due_date)) (byDate[t.due_date] = byDate[t.due_date] || []).push(t);
   const move = (d) => { const n = new Date(y, m + d, 1); state.cal = { y: n.getFullYear(), m: n.getMonth(), expand: null }; render(); };
   const cells = [0, 1, 2, 3, 4, 5, 6].map((i) => h('div', { class: 'cal-dow' }, I18N.dow(i)));
   const todayStr = today();
