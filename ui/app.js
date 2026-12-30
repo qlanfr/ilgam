@@ -175,6 +175,7 @@ async function installUpdate() {
   if (up.busy || !up.found) return;
   if (rec.on || rec.starting || rec.wrapping || rec.diarizing || state.inbox.job || pending) return toast(tr('녹음이나 분석이 끝난 뒤에 업데이트해 주세요.'), true);
   if (state.dl) return toast(tr('받아쓰기 모델을 다 받은 뒤에 업데이트해 주세요.'), true);
+  if (state.inbox.review || state.inbox.next) return toast(tr('일감 제안 확인을 마친 뒤에 업데이트해 주세요.'), true);
   if (state.inbox.paths.length) return toast(tr('AI 정리에 넣어 둔 파일이 있습니다. 앱이 다시 시작되면 목록이 비워지니, 정리하거나 비운 뒤에 업데이트해 주세요.'), true);
   up.busy = true;
   const dlg = $('update-dialog');
@@ -453,7 +454,7 @@ function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(sav
 /** 쓰던 글을 지금 저장한다. 저장하지 못해도 쓰는 데는 지장이 없으므로 알리지 않는다. */
 function saveDraft() {
   clearTimeout(draftTimer);
-  return invoke('save_draft', { text: state.inbox.text }).catch(() => {});
+  return invoke('save_draft', { text: held.reduce(joinText, state.inbox.text) }).catch(() => {});
 }
 function setInboxText(text) {
   state.inbox.text = text;
@@ -488,7 +489,7 @@ async function pick(directory) {
 }
 async function startJob() {
   const ib = state.inbox;
-  if (ib.job || pending) return;
+  if (ib.job || pending || up.busy) return;
   setPending('job');
   await stopRec(); // 마지막 조각과 화자 구분까지 끝난 뒤 시작한다
   setPending(null);
@@ -514,12 +515,15 @@ const rec = { on: false, starting: false, wrapping: false, diarizing: false, str
   lost: 0, why: '', // 받아 적지 못한 조각 수와 까닭
   stopped: 0, // 마지막으로 멈춘 때
   speakers: localStorage.getItem('recSpeakers') !== '0' };
+let hidden = false; // 본 창을 닫아 위젯만 떠 있는 동안. 보이지 않는 창에서 마이크가 켜지지 않게 한다
 /** 마이크 소리를 OpenAI나 Gemini로 보내는지. 어디서 받아쓸지는 백엔드가 정해 stt_engine으로 알려 준다(lib.rs의 decide). */
 const recCloud = () => state.settings.stt_engine === 'cloud';
 /** 새 설정을 쓴다. 녹음하는 동안 한 번이라도 밖으로 보내지 않는 설정이 되면, 다시 OpenAI나 Gemini로 바꿔도 그 녹음은 멈출 때까지 보내지 않는다. */
 function useSettings(s) {
   state.settings = s;
   if ((rec.on || rec.wrapping) && !recCloud()) { rec.priv = true; if (rec.chunk) rec.chunk.local = true; }
+  // 받아쓸 곳이 없어졌으면(모델이 없는데 "이 컴퓨터"를 고르는 등) 더 녹음해도 모두 버려지므로 멈춘다.
+  if (rec.on && s.stt_engine === 'none') { toast(tr('지금 설정으로는 받아쓸 수 없어 녹음을 멈췄습니다.'), true); stopRec(); }
 }
 /** 마이크 소리를 받을 AI의 이름. 고른 쪽에 키가 없으면 다른 쪽이 받는다(lib.rs의 pick_transcriber와 같은 순서). */
 function cloudName() {
@@ -536,12 +540,24 @@ function recClock() {
   return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 }
 // 한글처럼 글자를 조합해 넣는 중에 칸의 글을 바꾸면 쓰던 글자가 깨진다. 그동안 받아쓴 말은 모아 두었다가 조합이 끝나면 넣는다.
-let composing = false, held = [];
-function flushHeld() { if (composing) return; const list = held; held = []; list.forEach(appendTranscript); }
+// 입력기는 다음 글자를 칠 때까지 마지막 글자를 조합 중으로 두므로, 손을 멈춘 지 3초가 지나면 조합을 끝내고 넣는다.
+let composing = false, held = [], heldTimer = null, typedAt = 0;
+function flushHeld() {
+  clearTimeout(heldTimer);
+  if (!held.length) return;
+  if (composing) {
+    const left = typedAt + 3000 - Date.now();
+    if (left > 0) { heldTimer = setTimeout(flushHeld, left); return; }
+    const ta = $('inbox-text');
+    if (ta && document.activeElement === ta && document.hasFocus()) { ta.blur(); ta.focus({ preventScroll: true }); } // 칸을 떠났다 돌아오면 조합하던 글자가 확정된다
+    composing = false;
+  }
+  const list = held; held = []; list.forEach(appendTranscript);
+}
 function appendTranscript(text) {
   const add = (text || '').trim();
   if (!add) return;
-  if (composing) { held.push(add); return; }
+  if (composing) { held.push(add); saveDraftSoon(); flushHeld(); return; }
   rec.live.push(add);
   setInboxText(joinText(state.inbox.text, add));
   const ta = $('inbox-text');
@@ -609,7 +625,7 @@ function recordFull(stream, parts) {
   } catch { return null; }
 }
 async function startRec() {
-  if (rec.on || rec.starting) return;
+  if (rec.on || rec.starting || rec.diarizing) return;
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast(tr('이 환경에서는 마이크 녹음을 쓸 수 없습니다.'), true);
   // 권한 창이 떠 있는 동안 한 번 더 누르면 마이크가 두 번 열려 하나가 켜진 채 남는다. 기다리는 동안은 다시 시작하지 않는다.
   rec.starting = true; drawRec();
@@ -617,8 +633,8 @@ async function startRec() {
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch { return toast(tr('마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.'), true); }
   finally { rec.starting = false; drawRec(); }
-  // 권한 창을 보는 사이 요약하기나 넘기기를 눌렀으면 켜지 않는다. 이미 다른 일로 넘어갔는데 마이크만 켜지게 된다.
-  if (pending || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
+  // 권한 창을 보는 사이 창을 닫아 숨겼거나 요약하기, 넘기기를 눌렀으면 켜지 않는다. 이미 다른 일로 넘어갔는데 마이크만 켜지게 된다.
+  if (hidden || pending || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
   rec.stream = stream;
   // 마이크가 뽑히면(무선 이어폰이 끊기는 등) 거기까지 받아 적고 멈춘다. 직접 멈출 때는 이 이벤트가 오지 않는다.
   rec.stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {
@@ -687,12 +703,12 @@ function micArea() {
   const cloud = rec.on || rec.wrapping ? !rec.priv : recCloud();
   const model = state.models.find((m) => m.id === s.local_model);
   const mb = Math.round((model ? model.size : 190e6) / 1e7) * 10;
-  // 화자 구분이 끝나기 전에 새로 녹음하면 앞 녹음의 끝부분이 새 글에 섞이므로 그동안은 막는다.
-  const blocked = !rec.on && (!!pending || (canRec ? recCloud() && waiting : !s.stt_need_model || !!state.dl));
+  // 화자 구분이 끝나기 전에 새로 녹음하면, 그 결과가 새로 받아쓴 글을 덮어쓰므로 그동안은 막는다.
+  const blocked = !rec.on && (!!pending || rec.diarizing || (canRec ? recCloud() && waiting : !s.stt_need_model || !!state.dl));
   const press = () => {
     if (rec.on) stopRec();
     else if (Date.now() - rec.stopped < 600) return; // 멈추기를 두 번 눌러 마이크가 다시 켜지지 않게 한다
-    else if (canRec) startRec();
+    else if (canRec) { hidden = false; startRec(); } // 단추를 눌렀으면 창이 보이는 것이다
     else { ib.askModel = true; drawMic(); }
   };
   return [
@@ -722,7 +738,7 @@ function micArea() {
               const ok = await fetchModel(s.local_model);
               ib.askModel = false; drawMic();
               // 받는 사이 설정에서 AI로 보내는 쪽을 골랐으면 저절로 켜지 않는다. 이 단추는 "이 컴퓨터 안에서" 받아 적겠다고 한 것이다.
-              if (ok && state.view === 'inbox' && state.settings.stt_engine === 'local') startRec();
+              if (ok && !hidden && state.view === 'inbox' && state.settings.stt_engine === 'local') startRec();
             } }, tr('받고 시작하기')),
             h('button', { class: 'btn', type: 'button', onclick: () => { ib.askModel = false; drawMic(); } }, tr('취소'))])),
   ].filter(Boolean);
@@ -744,7 +760,8 @@ function viewInbox() {
   const noteBtn = h('button', { class: 'btn' + (provider ? '' : ' primary'), type: 'button', onclick: sendNote,
     title: tr('글을 일감에 맡겨 두면 Claude 앱이 가져가 요약하고 일감으로 등록합니다. API 키가 필요 없습니다.') }, tr('Claude 앱으로 넘기기'));
   syncInbox = () => {
-    const empty = !ib.text.trim();
+    const empty = !ib.text.trim(), ta = $('inbox-text');
+    if (ta) ta.readOnly = !!pending; // 넘기는 동안 고친 글은 넘어가지도 남지도 않으므로 그동안은 고칠 수 없게 한다
     noteBtn.disabled = !!pending || empty;
     noteBtn.textContent = pending === 'note' ? tr('넘기는 중…') : tr('Claude 앱으로 넘기기');
     if (!startBtn) return;
@@ -774,10 +791,10 @@ function viewInbox() {
           h('div', { class: 'seg', role: 'group', 'aria-label': tr('자료 종류') }, Object.entries(KIND()).map(([k, name]) =>
             h('button', { type: 'button', 'aria-pressed': String(ib.kind === k), onclick: () => { ib.kind = k; render(); } }, name))),
           provider && h('span', { class: 'hint' }, tr('붙여넣기와 파일을 함께 넣어도 됩니다'))),
-        h('textarea', { class: 'input', id: 'inbox-text', rows: '10', 'aria-label': tr('붙여넣을 내용'), value: ib.text,
+        h('textarea', { class: 'input', id: 'inbox-text', rows: '10', 'aria-label': tr('붙여넣을 내용'), value: ib.text, readonly: !!pending,
           placeholder: tr('메신저 대화나 회의 녹취록을 그대로 붙여넣으세요.'),
-          oninput: (e) => { ib.text = e.target.value; saveDraftSoon(); syncInbox(); },
-          oncompositionstart: () => { composing = true; },
+          oninput: (e) => { ib.text = e.target.value; typedAt = Date.now(); saveDraftSoon(); syncInbox(); },
+          oncompositionstart: () => { composing = true; typedAt = Date.now(); },
           oncompositionend: () => { composing = false; setTimeout(flushHeld, 0); } }), // 마지막 글자가 칸에 들어간 다음에 넣는다
         mic,
         provider && h('div', { class: 'drop' },
@@ -988,6 +1005,15 @@ function viewReview() {
 }
 
 // ---------- 정리 기록 ----------
+/** 정리 기록의 일감 제안을 연다. 방금 끝난 정리의 제안이면 새로 만들지 않고 그것을 연다. 새로 만들면 등록한 뒤에 같은 제안이 또 나온다. */
+function openReview(d) {
+  const ib = state.inbox, both = [ib.review, ib.next].filter(Boolean);
+  const same = both.find((rv) => rv.doc.id === d.id);
+  // 보던 것이 방금 끝난 정리의 제안이면 닫은 뒤에 이어서 나오게 둔다. 그것을 닫아야 입력 칸이 비워진다.
+  ib.next = both.find((rv) => rv !== same && rv.fromJob) || null;
+  ib.review = same || buildReview(d, []);
+  go('inbox');
+}
 function viewDocs() {
   const docs = state.docs.filter(inScope);
   if (!docs.length) {
@@ -999,8 +1025,11 @@ function viewDocs() {
     return h('article', { class: 'doc' },
       h('div', { class: 'row between' }, h('h2', {}, d.title),
         h('div', { class: 'row' },
-          pending > 0 && h('button', { class: 'btn', type: 'button', onclick: () => { state.inbox.review = buildReview(d, []); go('inbox'); } }, tr('일감 제안 {n}개 확인', { n: pending })),
-          confirmButton(tr('삭제'), tr('정말 삭제'), async () => { await call('delete_doc', { id: d.id }); toast(tr('기록을 삭제했습니다. 등록한 일감은 남아 있습니다.')); refresh(); }))),
+          pending > 0 && h('button', { class: 'btn', type: 'button', onclick: () => openReview(d) }, tr('일감 제안 {n}개 확인', { n: pending })),
+          confirmButton(tr('삭제'), tr('정말 삭제'), async () => {
+            await call('delete_doc', { id: d.id });
+            for (const k of ['review', 'next']) if (state.inbox[k] && state.inbox[k].doc.id === d.id) state.inbox[k] = null; // 지운 기록의 제안은 등록할 수 없다
+            toast(tr('기록을 삭제했습니다. 등록한 일감은 남아 있습니다.')); refresh(); }))),
       h('div', { class: 'meta' },
         h('span', {}, d.created_at.slice(0, 16)), h('span', { class: 'tag' }, KIND()[d.kind] || d.kind), h('span', {}, trMsg(d.source_label)),
         h('span', { class: 'ai-mark' }, tr('{ai}가 작성', { ai: PROVIDER[d.provider] || 'AI' })),
@@ -1155,7 +1184,10 @@ function projectActions() {
     confirmButton(tr('프로젝트 삭제'), tr('삭제 확인 · 일감은 미분류로 남습니다'), async () => {
       await call('delete_project', { id: p.id }); state.project = 'all'; toast(tr('프로젝트를 삭제했습니다.')); refresh(); }));
 }
+let drawnDay = ''; // 마지막으로 그린 날. 날이 바뀌면 "오늘"과 "지남"을 다시 그려야 한다
+let stale = false; // 대화상자가 열려 있어 새로 고치지 못한 것이 있는지. 대화상자가 닫히면 그린다
 function render() {
+  drawnDay = today();
   document.querySelectorAll('.ghost-card').forEach((g) => g.remove()); // 끌던 중에 다시 그리면 따라다니던 카드가 남는다
   renderSide();
   const view = { board: viewBoard, calendar: viewCalendar, inbox: viewInbox, docs: viewDocs, settings: viewSettings }[state.view];
@@ -1186,20 +1218,30 @@ async function init() {
     if (on) toast(tr('위젯을 켰습니다. 이 창을 닫아도 위젯은 남아 있습니다.'));
   });
   // 다른 프로그램(Claude 연결 등)이 일감이나 기록을 바꿨을 수 있으니 창으로 돌아올 때 다시 불러온다.
-  const shown = () => JSON.stringify([today(), state.projects, state.tasks, state.docs]);
+  const shown = () => JSON.stringify([state.projects, state.tasks, state.docs]);
   const notesKey = () => JSON.stringify(state.notes.map((n) => [n.id, n.done]));
   const typing = () => !!document.querySelector('dialog[open]');
+  for (const id of ['task-dialog', 'project-dialog']) $(id).addEventListener('close', async () => {
+    if (!stale) return;
+    stale = false;
+    try { await loadAll(); } catch { return; /* call()이 이미 알렸다 */ }
+    if (state.view === 'settings') renderSide(); else render();
+  });
   window.addEventListener('focus', async () => {
+    hidden = false;
+    if (T) invoke('widget_is_open').then(setWidget); // 위젯의 닫기 단추로 닫았을 수 있다
     // 대화상자를 쓰는 중이거나 AI 정리 화면에서 분석·검토 중일 때만 건드리지 않는다. 다른 화면을 보고 있으면 검토를 열어 두었어도 새로 고친다.
     const busy = () => typing() || (state.view === 'inbox' && (state.inbox.job || state.inbox.review));
     const view = state.view;
+    if (typing()) stale = true;
     if (busy() || !state.settings) return;
     const before = shown(), notes = notesKey();
     try { await loadAll(); } catch { return; /* call()이 이미 알렸다 */ }
+    if (typing()) stale = true;
     if (busy()) return renderSide();
     // 글이나 키를 입력하는 화면은 옆 메뉴만 고친다. AI 정리는 넘긴 글이 바뀌었을 때(Claude가 정리를 끝냈을 때)만 다시 그린다.
     // 불러오는 사이에 다른 화면으로 옮겼으면 그 화면은 예전 자료로 그려져 있으므로 다시 그린다.
-    const redraw = state.view === 'settings' ? false : state.view === 'inbox' ? notesKey() !== notes : state.view !== view || shown() !== before;
+    const redraw = state.view === 'settings' ? false : state.view === 'inbox' ? notesKey() !== notes : state.view !== view || shown() !== before || drawnDay !== today();
     if (redraw) render(); else renderSide();
   });
   await listen('model-progress', ({ payload: p }) => {
@@ -1210,11 +1252,12 @@ async function init() {
     const bar = $('model-bar');
     if (bar) bar.value = dlPct(state.dl);
   });
-  await listen('main-hidden', () => { if (rec.on) stopRec(); });
+  await listen('main-hidden', () => { hidden = true; if (rec.on) stopRec(); });
   await listen('tasks-changed', async () => {
     if (T) invoke('widget_is_open').then(setWidget);
     // 입력 중인 화면을 건드리지 않도록 보드·캘린더에서만 다시 그린다.
-    if (typing() || !['board', 'calendar'].includes(state.view)) return;
+    if (typing()) { stale = true; return; }
+    if (!['board', 'calendar'].includes(state.view)) return;
     await loadAll(); render();
   });
   await listen('job-progress', ({ payload: p }) => {
@@ -1237,7 +1280,9 @@ async function init() {
     // 정리 기록에서 연 예전 제안을 고치는 중이면, 그것을 닫은 뒤에 이어서 보여 준다.
     if (open) ib.next = rv; else ib.review = rv;
     // 설정에 키를 넣거나 대화상자를 쓰는 중이면 화면을 옮기지 않는다. 옮기면 쓰던 내용이 지워진다.
-    if (open || typing() || state.view === 'settings') { toast(tr('정리가 끝났습니다. AI 정리에서 일감 제안을 확인해 주세요.')); return renderSide(); }
+    // 끝나기를 기다리던 화면이면 대화상자가 열려 있어도 그 뒤에 바로 그린다. 그러지 않으면 "정리하는 중"에 멈춰 보인다.
+    if (typing()) stale = true;
+    if (open || state.view === 'settings' || (typing() && state.view !== 'inbox')) { toast(tr('정리가 끝났습니다. AI 정리에서 일감 제안을 확인해 주세요.')); return renderSide(); }
     state.view = 'inbox';
     toast(tr('정리가 끝났습니다. 일감 제안을 확인해 주세요.'));
     render();

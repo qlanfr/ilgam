@@ -1174,6 +1174,8 @@ pub fn run() {
                     let _ = window.emit("main-hidden", ());
                 }
             }
+            // 위젯을 Alt+F4로 닫아도 위젯의 닫기 단추와 같게, 숨겨 둔 본 창을 다시 보여 준다. 그러지 않으면 창 하나 없이 앱만 돈다.
+            WindowEvent::CloseRequested { .. } if window.label() == "widget" => show_main_window(window.app_handle()),
             WindowEvent::Moved(pos) if window.label() == "widget" => {
                 set_setting(window.app_handle(), "widget_pos", &format!("{},{}", pos.x, pos.y));
             }

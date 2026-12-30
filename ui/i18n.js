@@ -294,6 +294,8 @@
     '새 버전이 있습니다: {v}': ['A new version is available: {v}', '新しいバージョンがあります: {v}', '有新版本：{v}'],
     '최신 버전입니다.': ["You're on the latest version.", '最新バージョンです。', '已是最新版本。'],
     '녹음이나 분석이 끝난 뒤에 업데이트해 주세요.': ['Finish recording or the analysis before updating.', '録音や分析が終わってから更新してください。', '请在录音或分析结束后再更新。'],
+    '일감 제안 확인을 마친 뒤에 업데이트해 주세요.': ['Finish reviewing the suggested tasks before updating.', 'タスク候補の確認を終えてから更新してください。', '请在确认完任务建议后再更新。'],
+    '지금 설정으로는 받아쓸 수 없어 녹음을 멈췄습니다.': ['Recording stopped because dictation cannot run with the current settings.', '現在の設定では文字起こしできないため、録音を停止しました。', '当前设置无法转写，已停止录音。'],
     'AI 정리에 넣어 둔 파일이 있습니다. 앱이 다시 시작되면 목록이 비워지니, 정리하거나 비운 뒤에 업데이트해 주세요.': ['There are files in AI summary, and the list is cleared when the app restarts. Summarize or clear them, then update.', 'AI整理にファイルが入っています。アプリが再起動すると一覧が空になるため、整理するか空にしてから更新してください。', 'AI 整理中还有文件。应用重启后列表会被清空，请先整理或清空后再更新。'],
     '받아쓰기 모델을 다 받은 뒤에 업데이트해 주세요.': ['Wait until the transcription model finishes downloading, then update.', '文字起こしモデルのダウンロードが終わってから更新してください。', '请等转写模型下载完成后再更新。'],
     '내려받는 동안 잠시 기다려 주세요. 끝나면 앱이 다시 시작됩니다.': ['Please wait while it downloads. The app restarts when it is done.', 'ダウンロードが終わるまでお待ちください。完了するとアプリが再起動します。', '正在下载，请稍候。完成后应用会重新启动。'],
