@@ -275,5 +275,6 @@ body.widget { display: flex; flex-direction: column; height: 100vh; background: 
 progress { width: 140px; height: 8px; accent-color: var(--accent); }
 #update-dialog progress { width: 100%; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+code, .code { font-family: Consolas, Menlo, monospace; } /* 한국어 윈도우의 기본 고정폭 글꼴은 \를 ₩로 보여 준다 */
 .steps code { font-size: 12px; overflow-wrap: anywhere; }
 .code { margin: 0; padding: 12px; border-radius: var(--radius); background: var(--sunken); font-size: 12px; overflow-x: auto; user-select: text; }
