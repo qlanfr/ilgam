@@ -66,7 +66,7 @@ jobs:
         shell: powershell
         run: |
           scripts/pack-msix.ps1 -Out msix-out
-          if ($env:MSIX_IDENTITY_NAME -eq 'Formicslab.Ilgam.Dev') { Write-Host '::warning::MSIX_* variables are not set. This package has test values and cannot be uploaded to Partner Center.' }
+          if ($env:MSIX_IDENTITY_NAME -eq 'Formicslab.Ilgam.Dev' -or $env:MSIX_PUBLISHER -eq 'CN=IlgamDev' -or $env:MSIX_PUBLISHER_DISPLAY_NAME -eq 'formicslab (test)') { Write-Host '::warning::Some MSIX_* variables are not set. This package has test values and cannot be uploaded to Partner Center.' }
       - name: 설치해서 연결(MCP) 모드 확인
         shell: powershell
         run: scripts/test-msix.ps1 -Msix (Get-Item msix-out/*.msix).FullName

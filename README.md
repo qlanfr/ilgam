@@ -25,10 +25,10 @@ Supported files: `txt` `md` `csv` `docx` `pptx` `xlsx`, `png` `jpg` `webp` `gif`
 
 Download the installer for your system from [Releases](https://github.com/qlanfr/ilgam/releases).
 
-The builds are not code-signed, so the first launch shows a warning:
+The builds are not signed with a developer certificate, so the first launch shows a warning:
 
 - **Windows**: SmartScreen says the app is unrecognized. Choose **More info → Run anyway**.
-- **macOS**: right-click the app and choose **Open**. If it is still blocked, go to System Settings → Privacy & Security and choose **Open Anyway**.
+- **macOS**: move the app to Applications and open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Ilgam.app` once in Terminal.
 
 ## Set up
 
@@ -60,7 +60,7 @@ You can go from dictation to tasks with no API key.
 
 This path does not label speakers and cannot read files (images, PDFs, audio files). Those need an API key.
 
-Dictation on your computer needs a CPU with AVX2 and, on a Mac, macOS 13.3 or later. If yours does not qualify, the app tells you, and you can dictate with an OpenAI or Gemini key instead.
+Dictation on your computer needs a CPU with AVX2 on Windows PCs and Intel Macs, and macOS 13.3 or later on Macs. If yours does not qualify, the app tells you, and you can dictate with an OpenAI or Gemini key instead.
 
 ## Limits
 
@@ -129,6 +129,8 @@ Which connectors are available depends on your Claude plan and workspace. Withou
 Builds downloaded from Releases check GitHub for a newer version when the app starts. If there is one, an **Install version …** button appears at the bottom of the sidebar; nothing is downloaded or installed until you press it. Update files are signed and the app verifies the signature before installing. You can also check by hand in Settings → About.
 
 After an update, quit the Claude app completely and start it again so that it reconnects to the new version of Ilgam.
+
+On a Mac, the first start after an update may ask for your login password because Ilgam reads your saved API keys from the keychain. macOS treats each new version as a different app until the builds are signed with an Apple certificate. Choose **Always Allow**. If you deny it, the keys look as if they were missing until you allow it. macOS may also ask for microphone access again.
 
 ## Build from source
 

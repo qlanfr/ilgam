@@ -62,7 +62,9 @@ jobs:
           # 디스크 색인을 끄고, 그래도 실패하면 다시 시도한다(컴파일은 이미 끝나 있어 금방 끝난다).
           sudo mdutil -a -i off >/dev/null 2>&1 || true
           for attempt in 1 2 3; do
-            if npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg; then break; fi
+            # 릴리스(release.yml)와 같게 임시(ad-hoc) 서명을 한다.
+            if npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg \
+              --config '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'; then break; fi
             if [ "$attempt" = 3 ]; then exit 1; fi
             echo "::warning::앱 빌드가 실패해 다시 시도합니다 ($attempt/3)."
             sleep 30
@@ -70,6 +72,8 @@ jobs:
       - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
         shell: bash
         run: bash scripts/check-whisper-build.sh
+      - name: 임시 서명 확인
+        run: bash scripts/check-mac-adhoc.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Ilgam.app
       - name: 오래된 macOS에서도 켜지는지 확인
         run: |
           BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)
@@ -79,7 +83,7 @@ jobs:
           BIN=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -path '*Contents/MacOS/*' -type f | head -1)
           echo "실행 파일: $BIN"
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}' | "$BIN" --mcp | tee mcp.out
-          grep -q 'today' mcp.out  # 응답 안에서는 따옴표가 이스케이프되어 있다
+          grep -q '\\"today\\"' mcp.out  # list_tasks가 성공했을 때만 나오는 이름. 응답 안에서는 따옴표 앞에 \가 붙는다
       - uses: actions/upload-artifact@v4
         with:
           name: ilgam-mac

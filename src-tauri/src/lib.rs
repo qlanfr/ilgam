@@ -346,20 +346,22 @@ fn load_settings(c: &Connection) -> Settings {
 
 /// 설정에 지금 마이크 받아쓰기가 어떻게 되는지(쓸 수 있는 모델이 있는지, 어느 엔진을 쓰는지)까지 채워 화면에 돌려준다.
 /// 엔진은 transcribe_chunk와 같은 규칙(decide)으로 정하므로, 화면이 알려 주는 것과 실제 동작이 같다.
-fn settings_view(c: &Connection, models: &stt::ModelDirs) -> Settings {
-    let mut s = load_settings(c);
+/// "녹음 받아쓰기"를 읽지 못했으면 기본값(OpenAI)을 보여 주지 않고 오류로 알린다. 화면이 받은 값을 그대로 다시 저장하면
+/// "이 컴퓨터"를 고른 것이 OpenAI로 바뀌어 버리기 때문이다.
+fn settings_view(c: &Connection, models: &stt::ModelDirs) -> Result<Settings, String> {
+    let mut s = mic_settings(c)?;
     let reason = stt::unsupported();
     s.has_local_model = usable_model(&s.local_model, |m| models.find(m).is_some()).is_some();
     let pick = decide(&s.transcriber, s.has_openai_key || s.has_gemini_key, s.has_local_model, reason.is_none());
     s.stt_engine = pick.engine().to_string();
     s.stt_need_model = pick == Pick::NeedModel;
     s.stt_local_reason = reason.unwrap_or("").to_string();
-    s
+    Ok(s)
 }
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
-    Ok(settings_view(&conn(&state), &state.models))
+    settings_view(&conn(&state), &state.models)
 }
 
 /// 저장할 모델 이름이 올바른지. 화자 구분 모델 이름만은 비워 둘 수 있다(비우면 화자를 구분하지 않는다).
@@ -427,7 +429,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings,
         db::set_setting(&c, "lang", &settings.lang).map_err(db_err)?;
         let _ = app.emit("lang-changed", &settings.lang);
     }
-    Ok(settings_view(&c, &state.models))
+    settings_view(&c, &state.models)
 }
 
 /// 화면 언어만 바꾼다(첫 실행 때 OS 언어를 기록하는 데도 쓴다).
@@ -510,7 +512,14 @@ async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Upd
         return Ok(None);
     }
     let fail = |_| "업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.".to_string();
-    app.updater().map_err(fail)?.check().await.map_err(fail)
+    // 내려받는 동안에는 화면을 막아 둔다(app.js의 installUpdate). 네트워크가 멈춰도 끝없이 기다리지 않고 오류로 끝나게 한다.
+    app.updater_builder()
+        .configure_client(|c| c.connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(60)))
+        .build()
+        .map_err(fail)?
+        .check()
+        .await
+        .map_err(fail)
 }
 
 /// 새 버전이 있으면 그 버전을 돌려준다. 내려받지는 않는다.
@@ -657,6 +666,17 @@ fn mic_settings(c: &Connection) -> Result<Settings, String> {
     Ok(s)
 }
 
+/// 마이크 조각 하나를 받아쓸 때 쓰는 설정.
+/// local_only는 그 조각을 녹음할 때 이 컴퓨터에서 받아쓰고 있었는지다. 받아쓰기가 밀린 사이에 설정을 OpenAI나 Gemini로 바꿔도
+/// 그때 한 말은 밖으로 보내지 않는다.
+fn chunk_settings(c: &Connection, local_only: bool) -> Result<Settings, String> {
+    let mut s = mic_settings(c)?;
+    if local_only {
+        s.transcriber = "local".into();
+    }
+    Ok(s)
+}
+
 /// 마이크 받아쓰기에 쓸 엔진. 지금 받아쓸 수 없으면 사용자에게 보일 이유를 돌려준다.
 fn pick_engine(s: &Settings, models: &stt::ModelDirs) -> Result<SttEngine, String> {
     let model = usable_model(&s.local_model, |m| models.find(m).is_some());
@@ -699,7 +719,7 @@ async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, w
 
 /// 마이크로 녹음한 짧은 조각(16kHz 모노 WAV, base64)을 글로 받아 적는다.
 #[tauri::command]
-async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<String, String> {
+async fn transcribe_chunk(state: State<'_, AppState>, wav: String, local_only: bool) -> Result<String, String> {
     use base64::Engine;
     let bad = || "녹음 조각이 올바르지 않습니다.".to_string();
     // 10초 조각은 약 320KB다. 넉넉히 잡아도 4MB를 넘으면 받지 않는다.
@@ -710,7 +730,7 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(bad());
     }
-    let s = mic_settings(&conn(&state))?;
+    let s = chunk_settings(&conn(&state), local_only)?;
     match pick_engine(&s, &state.models)? {
         SttEngine::Cloud(cfg) => {
             let http = state.http.clone();
@@ -751,6 +771,40 @@ fn local_models(state: State<'_, AppState>) -> Vec<LocalModel> {
 
 const DL_CANCELLED: &str = "모델 받기를 취소했습니다.";
 
+/// 오래 걸리는 일(work)을 기다리면서 0.3초마다 취소했는지 본다. 취소했으면 하던 일을 버리고 None을 돌려준다.
+/// 네트워크가 멈춰 아무것도 오지 않을 때도 "취소"가 바로 듣게 하려는 것이다.
+async fn or_cancel<T>(cancel: &AtomicBool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    while !cancel.load(Ordering::Relaxed) {
+        if let Ok(out) = tokio::time::timeout(Duration::from_millis(300), work.as_mut()).await {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// 앱이 갑자기 꺼져 폴더에 남은 파일을 치운다. leftover는 치울 파일의 이름인지 알려 주는 함수.
+fn clean_leftovers(dir: &std::path::Path, leftover: impl Fn(&str) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        if e.file_name().to_str().is_some_and(&leftover) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+/// 받다 만 모델 파일의 이름 끝
+const PART: &str = ".part";
+/// 0.3.0까지 화자를 구분할 때 임시 폴더에 쓰던 녹음 파일의 이름 앞. 지금은 디스크에 쓰지 않지만, 예전 버전이 남긴 것이 있을 수 있다.
+const OLD_RECORDING: &str = "ilgam-rec-";
+
+/// 임시 파일을 범위를 벗어날 때 지운다.
+struct TempFile(std::path::PathBuf);
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn fetch_model(app: &AppHandle, dir: &std::path::Path, m: &'static stt::Model, cancel: &AtomicBool) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
@@ -763,18 +817,15 @@ async fn fetch_model(app: &AppHandle, dir: &std::path::Path, m: &'static stt::Mo
         .read_timeout(Duration::from_secs(60))
         .build()
         .map_err(net)?;
-    let mut res = http.get(stt::url(m)).send().await.map_err(net)?;
+    let mut res = or_cancel(cancel, http.get(stt::url(m)).send()).await.ok_or(DL_CANCELLED)?.map_err(net)?;
     if !res.status().is_success() {
         return Err(format!("모델을 내려받지 못했습니다. (HTTP {})", res.status().as_u16()));
     }
-    let part = TempFile(dir.join(format!("{}.part", m.file)));
+    let part = TempFile(dir.join(format!("{}{PART}", m.file)));
     let mut file = std::fs::File::create(&part.0).map_err(disk)?;
     let mut hash = Sha256::new();
     let (mut done, mut told) = (0u64, 0u64);
-    while let Some(chunk) = res.chunk().await.map_err(net)? {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(DL_CANCELLED.into());
-        }
+    while let Some(chunk) = or_cancel(cancel, res.chunk()).await.ok_or(DL_CANCELLED)?.map_err(net)? {
         done += chunk.len() as u64;
         if done > m.size {
             break;
@@ -874,11 +925,22 @@ fn list_notes(state: State<'_, AppState>) -> Result<Vec<db::Note>, String> {
     db::list_notes(&conn(&state)).map_err(db_err)
 }
 
-/// 넘긴 글의 본문을 돌려준다. 화면은 그것을 입력 칸에 다시 넣는다.
+/// AI 정리 입력 칸에 쓰던 글. 화면이 잠깐씩 저장해 두고(save_draft), 앱을 켤 때 되살린다.
+#[tauri::command]
+fn get_draft(state: State<'_, AppState>) -> String {
+    db::get_setting(&conn(&state), db::DRAFT).unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_draft(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    db::set_setting(&conn(&state), db::DRAFT, &text).map(|_| ()).map_err(db_err)
+}
+
+/// 넘긴 글을 입력 칸으로 되가져온다. 입력 칸에 있던 글(draft) 뒤에 이어 붙인 글을 돌려주고, 쓰던 글로도 저장한다.
 /// 아직 기다리는 글이면 목록에서 빠지고(넘긴 것을 거둔다), 정리가 끝난 글은 목록에 그대로 남는다.
 #[tauri::command]
-fn take_note(state: State<'_, AppState>, id: i64) -> Result<String, String> {
-    db::take_note(&conn(&state), id)
+fn take_note(state: State<'_, AppState>, id: i64, draft: String) -> Result<String, String> {
+    db::take_note(&conn(&state), id, &draft)
         .map_err(db_err)?
         .ok_or_else(|| "넘긴 글을 찾지 못했습니다.".to_string())
 }
@@ -888,24 +950,23 @@ fn delete_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     db::delete_note(&conn(&state), id).map(|_| ()).map_err(db_err)
 }
 
-/// 임시 파일을 범위를 벗어날 때 지운다.
-struct TempFile(std::path::PathBuf);
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+/// 전체 녹음을 보내 화자를 구분할 AI. "이 컴퓨터"에서 받아쓰도록 해 두었으면 키가 있어도 보내지 않는다.
+fn recording_engine(s: &Settings) -> Result<AiConfig, String> {
+    if s.transcriber == "local" {
+        return Err(LOCAL_ONLY.into());
     }
+    pick_transcriber(s).ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())
 }
 
 /// 마이크로 녹음한 전체 녹음(base64)을 화자를 구분해 다시 받아 적는다. 녹음을 멈춘 뒤 한 번 부른다.
+/// 녹음은 메모리에서 바로 보내고 디스크에 쓰지 않는다. 그래서 중간에 앱을 닫아도 녹음이 남지 않는다.
 #[tauri::command]
 async fn transcribe_recording(state: State<'_, AppState>, audio: String, mime: String) -> Result<String, String> {
     use base64::Engine;
     let bad = || "녹음이 올바르지 않습니다.".to_string();
-    // "이 컴퓨터"에서 받아쓰도록 해 두었으면 키가 있어도 녹음을 밖으로 보내지 않는다. 받은 녹음을 풀어 보기 전에 먼저 확인한다.
+    // 받은 녹음을 풀어 보기 전에, 보내도 되는지와 어디로 보낼지부터 정한다.
     let s = mic_settings(&conn(&state))?;
-    if s.transcriber == "local" {
-        return Err(LOCAL_ONLY.into());
-    }
+    let cfg = recording_engine(&s)?;
     // 원본 48MB(base64로 64MB)까지 받는다. 32kbps 녹음으로 3시간쯤이다.
     if audio.len() > 64 * 1024 * 1024 {
         return Err("녹음이 너무 길어 화자를 구분하지 못했습니다.".into());
@@ -923,15 +984,8 @@ async fn transcribe_recording(state: State<'_, AppState>, audio: String, mime: S
     if bytes.len() < 1000 {
         return Err(bad());
     }
-    let cfg = pick_transcriber(&s)
-        .ok_or_else(|| "받아쓰기에 쓸 OpenAI 또는 Gemini 키가 없습니다. 설정에서 키를 입력해 주세요.".to_string())?;
-    let diarize = s.openai_diarize_model;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let file = TempFile(std::env::temp_dir().join(format!("ilgam-rec-{}-{stamp}.{ext}", std::process::id())));
-    std::fs::write(&file.0, &bytes).map_err(|_| "녹음을 임시로 저장하지 못했습니다.".to_string())?;
-    drop(bytes);
     let http = state.http.clone();
-    ai::transcribe(&http, &cfg, &file.0, &diarize).await
+    ai::transcribe_bytes(&http, &cfg, bytes, ext, &s.openai_diarize_model, &s.lang).await
 }
 
 /// 이번 분석에 쓸 AI와 받아쓰기 엔진을 정한다. 키가 없으면 여기서 바로 알려 준다.
@@ -1140,8 +1194,12 @@ pub fn run() {
                 if window.app_handle().get_webview_window("widget").is_some() {
                     api.prevent_close();
                     let _ = window.hide();
+                    // 창이 보이지 않는데 마이크가 켜져 있으면 안 되므로, 녹음 중이면 화면이 멈추게 한다.
+                    let _ = window.emit("main-hidden", ());
                 }
             }
+            // 위젯을 Alt+F4로 닫아도 위젯의 닫기 단추와 같게, 숨겨 둔 본 창을 다시 보여 준다. 그러지 않으면 창 하나 없이 앱만 돈다.
+            WindowEvent::CloseRequested { .. } if window.label() == "widget" => show_main_window(window.app_handle()),
             WindowEvent::Moved(pos) if window.label() == "widget" => {
                 set_setting(window.app_handle(), "widget_pos", &format!("{},{}", pos.x, pos.y));
             }
@@ -1155,6 +1213,10 @@ pub fn run() {
                 .connect_timeout(Duration::from_secs(20))
                 .timeout(Duration::from_secs(600))
                 .build()?;
+            // 받는 도중에 꺼져 남은 모델 조각과, 예전 버전이 임시 폴더에 남긴 녹음을 치운다.
+            // 모델 폴더는 새로 받기 시작하기 전에 끝내고, 파일이 많을 수 있는 임시 폴더는 앱이 뜨는 것을 막지 않게 따로 돌린다.
+            clean_leftovers(&dir.join("models"), |n| n.ends_with(PART));
+            std::thread::spawn(|| clean_leftovers(&std::env::temp_dir(), |n| n.starts_with(OLD_RECORDING)));
             app.manage(AppState {
                 db: Mutex::new(db),
                 http,
@@ -1194,6 +1256,8 @@ pub fn run() {
             download_model,
             cancel_model_download,
             delete_model,
+            get_draft,
+            save_draft,
             save_note,
             list_notes,
             take_note,
@@ -1335,6 +1399,69 @@ mod tests {
         assert_eq!(chosen_transcriber(&c), Ok(Some("local".to_string())));
         db::set_setting(&c, "transcriber", "").unwrap();
         assert_eq!(chosen_transcriber(&c), Ok(None));
+    }
+
+    /// 이 컴퓨터에서 받아쓰던 조각은 처리하기 전에 설정이 OpenAI로 바뀌어도 이 컴퓨터에서 받아쓴다.
+    #[test]
+    fn speech_recorded_for_this_computer_stays_here_after_the_setting_changes() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        db::set_setting(&c, "transcriber", "openai").unwrap();
+        assert_eq!(chunk_settings(&c, false).unwrap().transcriber, "openai");
+        assert_eq!(chunk_settings(&c, true).unwrap().transcriber, "local");
+    }
+
+    /// "이 컴퓨터"를 골랐으면 조각도 전체 녹음도 AI로 보낼 길이 없다. 명령이 쓰는 함수를 저장된 설정부터 그대로 따라가 본다.
+    #[test]
+    fn this_computer_has_no_way_to_send_a_chunk_or_a_recording() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        db::set_setting(&c, "transcriber", "local").unwrap();
+        // 받아 둔 모델이 없어도(그래서 받아쓸 수 없어도) AI로 넘어가지 않고 이유를 알린다.
+        let nowhere = stt::ModelDirs { user: std::path::PathBuf::from("no-such-folder"), bundled: None };
+        for local_only in [false, true] {
+            assert!(pick_engine(&chunk_settings(&c, local_only).unwrap(), &nowhere).is_err());
+        }
+        assert_eq!(recording_engine(&mic_settings(&c).unwrap()).err().as_deref(), Some(LOCAL_ONLY));
+        assert_eq!(settings_view(&c, &nowhere).unwrap().stt_engine, "none");
+        // 설정을 읽지 못하면 기본값(OpenAI)으로 넘어가지 않고 오류로 끝난다. 화면에 보여 주는 설정도 마찬가지다.
+        c.execute_batch("DROP TABLE settings;").unwrap();
+        assert!(mic_settings(&c).is_err());
+        assert!(settings_view(&c, &nowhere).is_err());
+    }
+
+    /// 아무 응답이 없는 일을 기다리는 중에도 취소가 바로 듣고, 끝난 일의 결과는 그대로 돌려준다.
+    #[test]
+    fn cancelling_works_while_the_network_is_silent() {
+        tauri::async_runtime::block_on(async {
+            let cancel = Arc::new(AtomicBool::new(false));
+            assert_eq!(or_cancel(&cancel, async { 7 }).await, Some(7));
+            let later = cancel.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                later.store(true, Ordering::Relaxed);
+            });
+            let from = std::time::Instant::now();
+            assert_eq!(or_cancel(&cancel, std::future::pending::<()>()).await, None);
+            assert!(from.elapsed() < Duration::from_secs(5));
+        });
+    }
+
+    /// 앱이 꺼지면서 남은 파일만 치우고 다른 파일은 건드리지 않는다.
+    #[test]
+    fn only_leftover_files_are_cleaned_up() {
+        let dir = std::env::temp_dir().join(format!("ilgam-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["model.bin", "model.bin.part", "ilgam-rec-1-2.webm", "other.webm"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        clean_leftovers(&dir, |n| n.ends_with(PART));
+        clean_leftovers(&dir, |n| n.starts_with(OLD_RECORDING));
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, ["model.bin", "other.webm"]);
+        clean_leftovers(&dir, |_| true); // 없는 폴더여도 괜찮다
     }
 
     /// 이 컴퓨터에서 받아쓸 말: 따로 고르면 그것을, 아니면 화면 언어를 쓴다.

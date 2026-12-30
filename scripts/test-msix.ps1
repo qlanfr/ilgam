@@ -29,6 +29,9 @@ Write-Host ('installed: ' + $pkg.PackageFullName)
 $alias = Join-Path $env:LOCALAPPDATA ('Microsoft\WindowsApps\' + $pkg.PackageFamilyName + '\ilgam.exe')
 if (-not (Test-Path -LiteralPath $alias)) { throw ('the alias does not exist: ' + $alias) }
 
+# With a UTF-8 console (the build server uses code page 65001) .NET Framework puts a byte order mark in front of a
+# child's standard input, even when only the BaseStream is used. The server then rejects the first line.
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 function Invoke-Mcp([string[]]$Lines) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $alias
@@ -39,7 +42,6 @@ function Invoke-Mcp([string[]]$Lines) {
   $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
   $p = [System.Diagnostics.Process]::Start($psi)
   $output = $p.StandardOutput.ReadToEndAsync()
-  # Written as bytes: the text writer of .NET Framework puts a byte order mark in front.
   $bytes = [System.Text.Encoding]::ASCII.GetBytes(($Lines -join "`n") + "`n")
   $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
   $p.StandardInput.BaseStream.Close()
@@ -50,6 +52,7 @@ $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersio
 $tag = 'ci-' + [guid]::NewGuid().ToString('N')
 $first = Invoke-Mcp @($init, '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
   ('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_task","arguments":{"title":"' + $tag + '"}}}'))
+if (-not $first.Contains('"serverInfo"')) { throw ('initialize did not answer through the alias: ' + $first) }
 if ($first -notmatch 'finish_note') { throw ('tools/list did not answer through the alias: ' + $first) }
 $second = Invoke-Mcp @($init, '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}')
 if (-not $second.Contains($tag)) { throw 'a second process did not see the task that the first one added' }

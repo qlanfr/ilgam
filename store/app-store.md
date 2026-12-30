@@ -33,7 +33,7 @@ AI tasks from chats & meetings
 **프로모션 문구** (170자)
 
 ```
-Paste a chat, drop a meeting recording or a folder of files, and get a summary with suggested tasks. Review them, add them to your board, and keep everything on your Mac.
+Paste a chat, drop a recording or a folder of files, and get a summary with suggested tasks to add to your board. Tasks and summaries are stored only on your Mac.
 ```
 
 **키워드** (100자, 쉼표로 구분)
@@ -51,7 +51,7 @@ Paste a group chat. Drop a meeting recording. Drag in a folder of screenshots, d
 
 WHAT YOU CAN DO
 • Summarize chats, meeting notes and recordings into key points, decisions and tasks
-• Drop files and folders with no fixed limit: text, Word, PowerPoint, Excel, images, PDFs and audio
+• Drop any number of files and folders: text, Word, PowerPoint, Excel, images, PDFs and audio
 • Dictate with the microphone and watch the text appear as you speak
 • Tell speakers apart in recordings (Speaker A, B, C) and rename them in one step
 • Manage tasks on a board with To do, In progress and Done
@@ -97,7 +97,7 @@ Ilgam - AI 일정 관리
 **프로모션 문구** (170자)
 
 ```
-메신저 대화를 붙여넣거나 회의 녹음, 파일 폴더를 끌어다 놓으면 요약과 할 일 제안이 나옵니다. 확인하고 고쳐서 보드에 넣으세요. 데이터는 내 Mac에만 저장됩니다.
+메신저 대화를 붙여넣거나 회의 녹음, 파일 폴더를 끌어다 놓으면 요약과 할 일 제안이 나옵니다. 확인하고 고쳐서 보드에 넣으세요. 일감과 정리 기록은 내 Mac에만 저장됩니다.
 ```
 
 **키워드** (100자, 쉼표로 구분)
@@ -157,7 +157,8 @@ Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연�
 - Hand off to the Claude app. Leave a note in Ilgam and the Claude app summarizes it and adds the tasks, with no API key.
 - Settings now has a "Connect to the Claude app" section with setup text you can copy.
 - The app shows where your voice is transcribed: on this Mac, or by OpenAI or Gemini.
-- Due dates are written out in your language, such as "3 days left".
+- Text you type or dictate in AI summary is kept if the app closes.
+- Due dates and speaker labels are written in your language, such as "3 days left" and "Speaker A".
 ```
 
 **한국어**
@@ -167,11 +168,14 @@ Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연�
 - Claude 앱으로 넘기기. 글을 일감에 맡겨 두면 Claude 앱이 요약하고 할 일로 등록합니다. API 키가 필요 없습니다.
 - 설정에 "Claude 앱에 연결" 칸이 생겼습니다. 연결에 필요한 내용을 복사해 붙여넣을 수 있습니다.
 - 마이크 소리를 어디서 받아쓰는지 화면에 표시합니다.
+- AI 정리에 쓰거나 받아쓴 글이 앱을 껐다 켜도 남아 있습니다.
 ```
 
-### 같이 바꿀 설명문과 심사 메모
+### 같이 바꿀 스크린샷, 설명문, 심사 메모
 
-받아쓰기에 API 키가 필요 없어졌으므로, 0.3.1을 제출할 때 아래 문장도 바꿉니다.
+스크린샷은 `store/screenshots`의 새 그림으로 바꿉니다. 0.2.0에 올린 그림에는 영어 화면에도 "D-3"이 나오고, 받아쓰기 안내가 예전 것입니다.
+
+받아쓰기에 API 키가 필요 없어졌으므로, 0.3.1을 제출할 때 아래 문장도 바꿉니다. 위의 영어·한국어 프로모션 문구와 영어 설명의 "Drop any number of files and folders" 줄도 0.2.0을 낼 때와 달라졌으니 다시 붙여 넣습니다.
 
 **영어 설명, "BRING YOUR OWN AI KEY"의 마지막 문장**
 

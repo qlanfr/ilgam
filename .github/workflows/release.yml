@@ -18,6 +18,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # 태그와 앱 버전이 다르면 latest.json의 버전과 서명 속 버전이 어긋나, 설치된 앱의 업데이트가 모두 실패한다.
+      - name: 태그와 앱 버전이 같은지 확인
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          conf="$(jq -r .version src-tauri/tauri.conf.json)"
+          cargo="$(grep -m1 '^version = ' src-tauri/Cargo.toml | cut -d'"' -f2)"
+          if [ "$conf" != "$tag" ] || [ "$cargo" != "$tag" ]; then
+            echo "::error::태그($tag)와 앱 버전(tauri.conf.json $conf, Cargo.toml $cargo)이 다릅니다."
+            exit 1
+          fi
       - name: 릴리스 초안 만들기
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,7 +43,8 @@ jobs:
         include:
           - os: macos-15-intel  # arm64 서버 대기가 길어 인텔 서버에서 universal로 빌드한다
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin --bundles app,dmg
+            # 인증서가 없어도 번들 전체에 임시(ad-hoc) 서명을 한다. 이유는 scripts/check-mac-adhoc.sh에 적었다.
+            args: --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'
             files: >-
               src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
               src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
@@ -96,6 +108,9 @@ jobs:
       - name: 받아쓰기 엔진 빌드 설정 확인 (앱 빌드)
         shell: bash
         run: bash scripts/check-whisper-build.sh
+      - name: 임시 서명 확인 (맥)
+        if: runner.os == 'macOS'
+        run: bash scripts/check-mac-adhoc.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Ilgam.app
       - name: 오래된 macOS에서도 켜지는지 확인 (맥)
         if: runner.os == 'macOS'
         shell: bash
@@ -129,14 +144,16 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          mkdir sigs
-          gh release download "$TAG" --repo "$REPO" --pattern '*.sig' --dir sigs || true
-          shopt -s nullglob
-          win=( sigs/*-setup.exe.sig ); mac=( sigs/*.app.tar.gz.sig )
-          if [ ${#win[@]} -eq 0 ] && [ ${#mac[@]} -eq 0 ]; then
+          # 서명 파일이 정말 없는지부터 본다. 내려받기 실패를 "서명 없음"으로 넘기면 latest.json이 빠진 채 성공으로 끝난다.
+          names="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
+          if ! grep -q '\.sig$' <<< "$names"; then
             echo "::warning::서명 파일이 없어 latest.json을 만들지 않습니다."
             exit 0
           fi
+          mkdir sigs
+          gh release download "$TAG" --repo "$REPO" --pattern '*.sig' --dir sigs
+          shopt -s nullglob
+          win=( sigs/*-setup.exe.sig ); mac=( sigs/*.app.tar.gz.sig )
           if [ ${#win[@]} -ne 1 ] || [ ${#mac[@]} -ne 1 ]; then
             echo "::error::윈도우·맥 서명 파일이 하나씩 있어야 합니다."
             exit 1
