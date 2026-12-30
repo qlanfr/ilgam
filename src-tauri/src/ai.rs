@@ -284,10 +284,25 @@ async fn gemini(
 
 // ---------- 음성 전사 (OpenAI / Gemini 전용) ----------
 
-const TRANSCRIBE_PROMPT: &str = "이 녹음을 들리는 그대로, 말한 언어 그대로 받아 적어 주세요. 요약하지 말고 전체를 적습니다. \
-목소리로 말하는 사람을 구분해, 말하는 사람이 바뀔 때마다 줄을 바꾸고 줄 앞에 '화자 A:', '화자 B:'처럼 표시합니다. \
-같은 사람은 녹음 끝까지 같은 글자를 쓰고, 처음 말한 순서대로 A, B, C를 붙입니다. 누구인지 확실하지 않으면 가장 비슷한 화자로 적습니다. \
-전사문 외의 설명은 쓰지 않습니다.";
+/// 말하는 사람을 구분해 붙이는 이름의 앞말. 화면 언어를 따른다. 화면(app.js의 SPEAKER_RE)이 이 말들을 알아보고 이름을 바꿔 준다.
+pub fn speaker_word(lang: &str) -> &'static str {
+    match lang {
+        "en" => "Speaker",
+        "ja" => "話者",
+        "zh" => "说话人",
+        _ => "화자",
+    }
+}
+
+fn transcribe_prompt(lang: &str) -> String {
+    let who = speaker_word(lang);
+    format!(
+        "이 녹음을 들리는 그대로, 말한 언어 그대로 받아 적어 주세요. 요약하지 말고 전체를 적습니다. \
+         목소리로 말하는 사람을 구분해, 말하는 사람이 바뀔 때마다 줄을 바꾸고 줄 앞에 '{who} A:', '{who} B:'처럼 표시합니다. \
+         같은 사람은 녹음 끝까지 같은 글자를 쓰고, 처음 말한 순서대로 A, B, C를 붙입니다. 누구인지 확실하지 않으면 가장 비슷한 화자로 적습니다. \
+         전사문 외의 설명은 쓰지 않습니다."
+    )
+}
 
 pub fn audio_mime(ext: &str) -> &'static str {
     match ext {
@@ -304,31 +319,39 @@ pub fn audio_mime(ext: &str) -> &'static str {
     }
 }
 
-/// `diarize_model`: OpenAI로 받아쓸 때 화자를 구분하는 모델 이름. 비어 있으면 화자 구분 없이 받아쓴다.
-pub async fn transcribe(http: &Client, cfg: &AiConfig, path: &Path, diarize_model: &str) -> Result<String, String> {
+/// 받아쓰기를 맡길 수 있는 녹음인지 미리 본다.
+fn check_audio(cfg: &AiConfig, ext: &str, size: u64) -> Result<(), String> {
+    match cfg.provider.as_str() {
+        "openai" if size > 25 * 1024 * 1024 => Err("OpenAI는 25MB가 넘는 녹음을 받아쓰지 못합니다. Gemini 키를 넣고 설정의 '녹음 받아쓰기'를 Gemini로 바꿔 주세요.".into()),
+        "openai" if matches!(ext, "aac" | "mov") => Err("OpenAI가 받아쓰지 못하는 형식입니다. Gemini 키를 넣고 설정의 '녹음 받아쓰기'를 Gemini로 바꿔 주세요.".into()),
+        "gemini" if size > 1024 * 1024 * 1024 => Err("1GB가 넘는 녹음은 처리할 수 없습니다.".into()),
+        "openai" | "gemini" => Ok(()),
+        _ => Err("음성 전사는 OpenAI 또는 Gemini에서만 됩니다.".into()),
+    }
+}
+
+/// 녹음 파일을 받아 적는다.
+/// - `diarize_model`: OpenAI로 받아쓸 때 화자를 구분하는 모델 이름. 비어 있으면 화자 구분 없이 받아쓴다.
+/// - `lang`: 화면 언어. 화자 표시("화자 A", "Speaker A")에 쓴다.
+pub async fn transcribe(http: &Client, cfg: &AiConfig, path: &Path, diarize_model: &str, lang: &str) -> Result<String, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let res = match cfg.provider.as_str() {
-        "openai" => {
-            if size > 25 * 1024 * 1024 {
-                return Err("OpenAI 전사는 25MB까지만 됩니다. 설정에서 전사 엔진을 Gemini로 바꿔 주세요.".into());
-            }
-            if matches!(ext.as_str(), "aac" | "mov") {
-                return Err("OpenAI 전사가 지원하지 않는 형식입니다. 전사 엔진을 Gemini로 바꿔 주세요.".into());
-            }
-            transcribe_openai(http, cfg, path, &ext, diarize_model.trim()).await
-        }
-        "gemini" => {
-            if size > 1024 * 1024 * 1024 {
-                return Err("1GB가 넘는 녹음은 처리할 수 없습니다.".into());
-            }
-            transcribe_gemini(http, cfg, path, &ext).await
-        }
-        _ => return Err("음성 전사는 OpenAI 또는 Gemini에서만 됩니다.".into()),
+    // 큰 파일을 통째로 읽기 전에 크기부터 본다.
+    check_audio(cfg, &ext, std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))?;
+    let bytes = read_bytes(path).await.map_err(|e| e.message)?;
+    transcribe_bytes(http, cfg, bytes, &ext, diarize_model, lang).await
+}
+
+/// 메모리에 있는 녹음을 받아 적는다. 마이크로 녹음한 소리는 디스크에 쓰지 않고 이 함수로 바로 보낸다.
+pub async fn transcribe_bytes(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str, diarize_model: &str, lang: &str) -> Result<String, String> {
+    check_audio(cfg, ext, bytes.len() as u64)?;
+    let res = if cfg.provider == "openai" {
+        transcribe_openai(http, cfg, bytes, ext, diarize_model.trim(), lang).await
+    } else {
+        transcribe_gemini(http, cfg, bytes, ext, lang).await
     };
     res.map_err(|e| e.message)
 }
@@ -369,19 +392,18 @@ pub async fn transcribe_wav(http: &Client, cfg: &AiConfig, bytes: Vec<u8>) -> Re
 const LIVE_PROMPT: &str = "이 짧은 녹음을 들리는 그대로, 말한 언어 그대로 받아 적어 주세요. \
 전사문만 출력하고 설명은 쓰지 않습니다. 말소리가 없으면 아무것도 출력하지 않습니다.";
 
-async fn transcribe_openai(http: &Client, cfg: &AiConfig, path: &Path, ext: &str, diarize_model: &str) -> Result<String, AiError> {
-    let bytes = read_bytes(path).await?;
+async fn transcribe_openai(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str, diarize_model: &str, lang: &str) -> Result<String, AiError> {
     if !diarize_model.is_empty() {
         // 화자 구분 모델을 쓸 수 없는 계정이거나 모델 이름이 바뀌었으면 일반 받아쓰기로 넘어간다.
-        if let Ok(text) = openai_diarized(http, cfg, bytes.clone(), ext, diarize_model).await {
+        if let Ok(text) = openai_diarized(http, cfg, bytes.clone(), ext, diarize_model, lang).await {
             return Ok(text);
         }
     }
     openai_transcription(http, cfg, bytes, ext).await
 }
 
-/// 화자 구분 받아쓰기. 응답의 segments를 '화자 A: …' 줄로 바꾼다.
-async fn openai_diarized(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str, model: &str) -> Result<String, AiError> {
+/// 화자 구분 받아쓰기. 응답의 segments를 '화자 A: …' 줄로 바꾼다(앞말은 화면 언어를 따른다).
+async fn openai_diarized(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str, model: &str, lang: &str) -> Result<String, AiError> {
     let file = reqwest::multipart::Part::bytes(bytes)
         .file_name(format!("audio.{ext}"))
         .mime_str(audio_mime(ext))
@@ -397,11 +419,11 @@ async fn openai_diarized(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &st
             .multipart(form),
     )
     .await?;
-    diarized_text(&v).ok_or_else(|| AiError::fatal("화자 구분 결과가 비어 있습니다."))
+    diarized_text(&v, lang).ok_or_else(|| AiError::fatal("화자 구분 결과가 비어 있습니다."))
 }
 
 /// diarized_json 응답을 '화자 A: …' 줄들로 바꾼다. 같은 사람이 이어서 말한 조각은 한 줄로 합친다.
-fn diarized_text(v: &Value) -> Option<String> {
+fn diarized_text(v: &Value, lang: &str) -> Option<String> {
     let mut lines: Vec<(String, String)> = Vec::new();
     for seg in v.get("segments")?.as_array()? {
         let text = seg.get("text").and_then(Value::as_str).unwrap_or("").trim();
@@ -420,7 +442,8 @@ fn diarized_text(v: &Value) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    Some(lines.iter().map(|(s, t)| format!("화자 {s}: {t}")).collect::<Vec<_>>().join("\n"))
+    let who = speaker_word(lang);
+    Some(lines.iter().map(|(s, t)| format!("{who} {s}: {t}")).collect::<Vec<_>>().join("\n"))
 }
 
 async fn openai_transcription(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str) -> Result<String, AiError> {
@@ -440,9 +463,8 @@ async fn openai_transcription(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext
     Ok(v.get("text").and_then(Value::as_str).unwrap_or("").to_string())
 }
 
-async fn transcribe_gemini(http: &Client, cfg: &AiConfig, path: &Path, ext: &str) -> Result<String, AiError> {
+async fn transcribe_gemini(http: &Client, cfg: &AiConfig, bytes: Vec<u8>, ext: &str, lang: &str) -> Result<String, AiError> {
     let mime = audio_mime(ext);
-    let bytes = read_bytes(path).await?;
     // 1) Files API 재개형 업로드 시작
     let start = http
         .post(format!("{GEMINI_BASE}/upload/v1beta/files"))
@@ -499,7 +521,7 @@ async fn transcribe_gemini(http: &Client, cfg: &AiConfig, path: &Path, ext: &str
     // 4) 전사 요청
     let body = json!({
         "contents": [{"role": "user", "parts": [
-            {"text": TRANSCRIBE_PROMPT},
+            {"text": transcribe_prompt(lang)},
             {"file_data": {"mime_type": mime, "file_uri": uri}}
         ]}]
     });
@@ -522,10 +544,34 @@ mod tests {
             {"speaker": "A", "text": "금요일까지 부탁해요.", "start": 3.0, "end": 4.0}
         ]});
         assert_eq!(
-            diarized_text(&v).unwrap(),
+            diarized_text(&v, "ko").unwrap(),
             "화자 A: 안녕하세요. 시작할게요.\n화자 B: 네.\n화자 A: 금요일까지 부탁해요."
         );
-        assert!(diarized_text(&json!({"text": "화자 정보 없음"})).is_none());
-        assert!(diarized_text(&json!({"segments": []})).is_none());
+        assert!(diarized_text(&json!({"text": "화자 정보 없음"}), "ko").is_none());
+        assert!(diarized_text(&json!({"segments": []}), "ko").is_none());
+    }
+
+    /// 화자 표시는 화면 언어를 따른다. OpenAI의 결과와 Gemini에 보내는 지시문이 같은 말을 쓴다.
+    #[test]
+    fn speaker_labels_follow_the_screen_language() {
+        let v = json!({"segments": [{"speaker": "A", "text": "Hello.", "start": 0.0, "end": 1.0}]});
+        for (lang, line) in [("ko", "화자 A: Hello."), ("en", "Speaker A: Hello."), ("ja", "話者 A: Hello."), ("zh", "说话人 A: Hello."), ("", "화자 A: Hello.")] {
+            assert_eq!(diarized_text(&v, lang).unwrap(), line);
+            let label = line.trim_end_matches(" Hello.");
+            assert!(transcribe_prompt(lang).contains(&format!("'{label}'")), "{lang}: {label}");
+        }
+    }
+
+    /// 받아쓸 수 없는 녹음은 보내기 전에 이유를 알린다.
+    #[test]
+    fn recordings_the_service_cannot_take_are_refused_before_sending() {
+        let cfg = |p: &str| AiConfig { provider: p.into(), model: "m".into(), key: "k".into() };
+        const MB: u64 = 1024 * 1024;
+        assert!(check_audio(&cfg("openai"), "webm", 25 * MB).is_ok());
+        assert!(check_audio(&cfg("openai"), "webm", 25 * MB + 1).is_err());
+        assert!(check_audio(&cfg("openai"), "mov", MB).is_err());
+        assert!(check_audio(&cfg("gemini"), "mov", 26 * MB).is_ok());
+        assert!(check_audio(&cfg("gemini"), "m4a", 1024 * MB + 1).is_err());
+        assert!(check_audio(&cfg("claude"), "m4a", MB).is_err());
     }
 }
