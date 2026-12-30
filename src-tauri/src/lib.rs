@@ -1127,6 +1127,8 @@ pub fn run() {
                 if window.app_handle().get_webview_window("widget").is_some() {
                     api.prevent_close();
                     let _ = window.hide();
+                    // 창이 보이지 않는데 마이크가 켜져 있으면 안 되므로, 녹음 중이면 화면이 멈추게 한다.
+                    let _ = window.emit("main-hidden", ());
                 }
             }
             WindowEvent::Moved(pos) if window.label() == "widget" => {

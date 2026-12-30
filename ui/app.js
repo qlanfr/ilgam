@@ -1088,6 +1088,7 @@ async function init() {
     const bar = $('model-bar');
     if (bar) bar.value = dlPct(state.dl);
   });
+  await listen('main-hidden', () => { if (rec.on) stopRec(); });
   await listen('tasks-changed', async () => {
     if (T) invoke('widget_is_open').then(setWidget);
     // 입력 중인 화면을 건드리지 않도록 보드·캘린더에서만 다시 그린다.
