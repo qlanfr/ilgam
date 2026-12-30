@@ -39,11 +39,11 @@
   </Properties>
 
   <Resources>
-    <!-- The first language is the package default. These lines only tell the Store which languages
-         the app supports; the app picks its own UI language at run time. -->
+    <!-- The first language is the package default. The Store asks for a description in every language listed here,
+         so add ja-JP or zh-CN only together with its text and screenshots (store/windows.md).
+         The app picks its own UI language at run time, from all four. -->
     <Resource Language="en-US" />
     <Resource Language="ko-KR" />
-    <Resource Language="ja-JP" />
   </Resources>
 
   <Dependencies>

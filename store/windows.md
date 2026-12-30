@@ -4,7 +4,11 @@
 
 ## 1. 직접 하셔야 하는 것
 
-1. **개발자 계정**: `https://storedeveloper.microsoft.com` → 시작 → **회사 계정**(무료) → 로그인 → 화면 순서대로 진행합니다. 회사의 정식 이름과 주소, 회사 도메인 이메일(Gmail은 안 됩니다), D-U-N-S 번호나 사업자 등록 서류가 필요합니다. 서류로 확인하면 3~5영업일쯤 걸립니다. 개인 계정은 나중에 회사 계정으로 바꿀 수 없으니 처음부터 회사 계정으로 만듭니다. 국가 목록에 한국이 있는지는 확인하지 못했습니다. 없으면 거기서 멈추면 됩니다.
+1. **개발자 계정**: `https://storedeveloper.microsoft.com` → 시작 → **회사 계정**(무료) → 로그인 → 화면 순서대로 진행합니다. 회사의 정식 이름과 주소, 회사 도메인 이메일(Gmail은 안 됩니다), D-U-N-S 번호나 사업자 등록 서류가 필요합니다. 서류로 확인하면 3~5영업일쯤 걸립니다.
+   - 서류는 12개월 안에 발급된 것이어야 합니다. 더 오래된 등록 서류는 보조 서류도 함께 냅니다.
+   - 계정 이메일은 `support@` 같은 공용 주소가 아니라 본인의 업무용 주소로 합니다.
+   - 고객용 연락처로 전화번호, 실제 주소, 이메일을 넣어야 하고, 스토어에 보일 수 있습니다. 보여도 되는 것으로 넣습니다.
+   - 개인 계정은 나중에 회사 계정으로 바꿀 수 없으니 처음부터 회사 계정으로 만듭니다. 국가 목록에 한국이 있는지는 확인하지 못했습니다. 없으면 거기서 멈추면 됩니다.
 2. **이름 예약**: Partner Center → Apps and games → New product → **MSIX or PWA app** → `Ilgam`. 예약하고 3개월 안에 쓰지 않으면 풀립니다.
 3. **값 등록**: Product management → **Product identity**에 나오는 값을 글자 하나 다르지 않게 복사해 저장소 변수로 넣습니다. 비밀값이 아닙니다.
 
@@ -24,7 +28,7 @@ gh variable set MSIX_PUBLISHER_DISPLAY_NAME --repo qlanfr/ilgam --body "Package/
 
 ## 2. 패키지 만들기
 
-Actions → **윈도우 스토어(MSIX) 빌드** → Run workflow → 끝나면 Artifacts의 `ilgam-store-msix`를 받아 Partner Center의 Packages 화면에 올립니다. 서명하지 않은 파일이 맞습니다.
+Actions → **윈도우 스토어(MSIX) 빌드** → Run workflow → 끝나면 Artifacts의 `ilgam-store-msix`를 받아 **압축을 풀고**, 안에 든 `.msix`를 Partner Center의 Packages 화면에 올립니다. 서명하지 않은 파일이 맞습니다.
 
 - 스토어 버전은 앱 버전의 첫 숫자에 1을 더한 값입니다(0.3.1 → 1.3.1.0). 스토어는 0으로 시작하는 버전을 받지 않습니다.
 - 받아쓰기 모델이 들어 있어 약 190MB입니다.
@@ -41,6 +45,7 @@ Actions → **윈도우 스토어(MSIX) 빌드** → Run workflow → 끝나면 
 | 개인정보 처리방침 | https://formicslab.com/ilgam/privacy.html |
 | 웹사이트 | https://github.com/qlanfr/ilgam |
 | 지원 연락처 | support@formicslab.com |
+| 지원 전화번호와 주소 | Partner Center에 직접 입력(프랑스에 배포하는 회사 계정에 필요). 이 파일에는 적지 않습니다 |
 | This product incorporates generative AI features | 선택 |
 | 스토어 밖에서 구매 | 선택하지 않음(후원 링크를 넣기 전까지) |
 | 연령 등급 | 설문에 직접 답합니다. 앱에는 폭력·도박·광고·사용자끼리의 소통이 없습니다 |
@@ -57,11 +62,14 @@ Ilgam is a classic Win32 desktop application (a Rust executable that hosts the M
 
 ```
 - No account or sign-in is needed. The board, calendar, projects, widget and on-device dictation work without any key and without a network connection.
-- AI summary and recording transcription are optional and use the user's own API key (Settings). No key is supplied; please test the features that do not need one, or write to support@formicslab.com for a test key.
-- Dictation runs on the device with the bundled Whisper model (models\ggml-small-q5_1.bin). It needs a CPU with AVX2. The first use shows a microphone permission prompt.
+- AI summary and recording transcription are optional and use the user's own API key. To test them, open Settings, paste the key below into the matching field and press Save settings, then open AI summary, paste any chat text and press "Summarize and extract tasks".
+  Test API key (provider: ______): ______
+- Dictation runs on the device with the bundled Whisper model (models\ggml-small-q5_1.bin). It needs a CPU with AVX2. If an OpenAI or Gemini key is saved and "This computer" is not chosen in Settings, dictation uses that service instead. The first use shows a microphone permission prompt.
 - "ilgam.exe --mcp" (app execution alias) runs the same executable as a standard-input/standard-output helper for desktop AI apps. It opens no window and no network port.
 - The app declares runFullTrust because it is a packaged Win32 app; see the justification.
 ```
+
+시험용 키는 한도를 낮게 건 임시 키를 새로 만들어 Partner Center에만 직접 넣고, 심사가 끝나면 폐기합니다. 이 파일에는 적지 않습니다.
 
 **영어 설명**
 
@@ -75,8 +83,8 @@ Paste a group chat. Drop a meeting recording. Drag in a folder of screenshots, d
 
 WHAT YOU CAN DO
 • Summarize chats, meeting notes and recordings into key points, decisions and tasks
-• Drop files and folders with no fixed limit: text, Word, PowerPoint, Excel, images, PDFs and audio
-• Dictate with the microphone. Speech is turned into text on your PC, with no API key
+• Drop any number of files and folders: text, Word, PowerPoint, Excel, images, PDFs and audio
+• Dictate with the microphone. Speech is turned into text on your PC with no API key; if you save an OpenAI or Gemini key, that service transcribes it unless you choose "This computer" in Settings
 • Hand notes to the Claude app, which can summarize them and add the tasks
 • Manage tasks on a board with To do, In progress and Done
 • See due dates on a monthly calendar, and keep work separate by project
@@ -87,7 +95,7 @@ YOUR DATA STAYS WITH YOU
 • Tasks and summaries are stored only on your PC, and API keys in Windows Credential Manager
 • Material is sent to an AI service only when you run an AI feature, directly from your PC with your own key
 
-The board, calendar, projects, widget and on-device dictation work without a key. English, Korean, Japanese and Simplified Chinese. Open source under the MIT license.
+The board, calendar, projects, widget and on-device dictation work without a key. On-device dictation needs a CPU with AVX2. English, Korean, Japanese and Simplified Chinese. Open source under the MIT license.
 ```
 
 **한국어 설명**
@@ -103,7 +111,7 @@ AI 정리는 Anthropic, OpenAI, Google 중 직접 고른 회사의 생성형 AI�
 할 수 있는 일
 • 메신저 대화, 회의록, 녹음을 주요 논의·결정 사항·할 일로 정리
 • 파일과 폴더를 개수 제한 없이 넣기: 텍스트, 워드, 파워포인트, 엑셀, 이미지, PDF, 오디오
-• 마이크로 말하면 글로 받아쓰기. API 키 없이 내 PC 안에서 처리
+• 마이크로 말하면 글로 받아쓰기. API 키 없이 내 PC 안에서 처리합니다. OpenAI나 Gemini 키를 저장하면 설정에서 "이 컴퓨터"를 고르지 않는 한 그 회사가 받아씁니다
 • 글을 Claude 앱에 넘겨 요약과 할 일 등록 맡기기
 • 할 일 / 진행 중 / 완료 보드로 일감 관리
 • 월간 캘린더로 마감 확인, 프로젝트별로 나눠 관리
@@ -114,7 +122,7 @@ AI 정리는 Anthropic, OpenAI, Google 중 직접 고른 회사의 생성형 AI�
 • 일감과 정리 기록은 내 PC에만, API 키는 Windows 자격 증명 관리자에 저장됩니다
 • AI 기능을 실행할 때만, 넣은 자료가 내 키로 AI 회사에 직접 전송됩니다
 
-보드, 캘린더, 프로젝트, 위젯, 내 PC에서 받아쓰기는 키 없이도 쓸 수 있습니다. 한국어, 영어, 일본어, 중국어(간체)를 지원하고, MIT 라이선스로 공개된 오픈소스입니다.
+보드, 캘린더, 프로젝트, 위젯, 내 PC에서 받아쓰기는 키 없이도 쓸 수 있습니다. 내 PC에서 받아쓰려면 AVX2를 지원하는 CPU가 필요합니다. 한국어, 영어, 일본어, 중국어(간체)를 지원하고, MIT 라이선스로 공개된 오픈소스입니다.
 ```
 
 ## 4. 스토어판의 자료가 저장되는 곳
@@ -124,10 +132,9 @@ AI 정리는 Anthropic, OpenAI, Google 중 직접 고른 회사의 생성형 AI�
 - **설치 파일로 쓰던 PC에 스토어판을 설치**: 쓰던 일감이 그대로 보입니다. 두 판이 같은 폴더(`%APPDATA%\com.formicslab.ilgam`)를 쓰고, 스토어판을 제거해도 자료가 남습니다.
 - **스토어판만 쓰는 PC**: 자료가 `%LOCALAPPDATA%\Packages\<패키지 이름>\LocalCache\Roaming\com.formicslab.ilgam`에 생깁니다. 스토어판을 제거하면 윈도우가 이 폴더도 지웁니다. 나중에 설치 파일을 깔면 서로 다른 자료를 보게 되니 두 판을 같이 쓰지 않습니다.
 
-스토어에 나오면 이렇게 합니다.
+**제출하기 전에**: 회사 사이트의 처리방침이 `docs/privacy.html`과 같은 내용인지 확인합니다. 스토어는 처리방침이 최신이고 저장 방식을 정확히 적었는지 봅니다. 위의 저장 위치와 제거할 때 지워진다는 점이 들어 있어야 합니다.
 
-- 처리방침(`docs/privacy.html`과 회사 사이트)에 위 저장 위치와 제거할 때 지워진다는 점을 더합니다.
-- 설치 파일로 쓰던 사람에게 알립니다: 스토어판으로 옮길 때 설치판을 제거하되 "앱 데이터 삭제"는 고르지 않습니다. Claude 앱의 연결 경로는 스토어판의 설정 화면에 나오는 것으로 바꿉니다.
+**스토어에 나온 뒤에**: 설치 파일로 쓰던 사람에게 알립니다: 스토어판으로 옮길 때 설치판을 제거하되 "앱 데이터 삭제"는 고르지 않습니다. Claude 앱의 연결 경로는 스토어판의 설정 화면에 나오는 것으로 바꿉니다.
 
 ## 5. GitHub 설치 파일의 무료 서명 (SignPath Foundation)
 
