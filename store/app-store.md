@@ -51,7 +51,7 @@ Paste a group chat. Drop a meeting recording. Drag in a folder of screenshots, d
 
 WHAT YOU CAN DO
 • Summarize chats, meeting notes and recordings into key points, decisions and tasks
-• Drop files and folders with no fixed limit: text, Word, PowerPoint, Excel, images, PDFs and audio
+• Drop any number of files and folders: text, Word, PowerPoint, Excel, images, PDFs and audio
 • Dictate with the microphone and watch the text appear as you speak
 • Tell speakers apart in recordings (Speaker A, B, C) and rename them in one step
 • Manage tasks on a board with To do, In progress and Done
@@ -173,7 +173,7 @@ Claude 앱 관련 두 줄은 TestFlight에서 샌드박스 빌드로 Claude 연�
 
 ### 같이 바꿀 설명문과 심사 메모
 
-받아쓰기에 API 키가 필요 없어졌으므로, 0.3.1을 제출할 때 아래 문장도 바꿉니다.
+받아쓰기에 API 키가 필요 없어졌으므로, 0.3.1을 제출할 때 아래 문장도 바꿉니다. 위의 영어·한국어 프로모션 문구와 영어 설명의 "Drop any number of files and folders" 줄도 0.2.0을 낼 때와 달라졌으니 다시 붙여 넣습니다.
 
 **영어 설명, "BRING YOUR OWN AI KEY"의 마지막 문장**
 
