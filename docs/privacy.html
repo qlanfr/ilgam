@@ -14,7 +14,7 @@
     h3 { font-size: 16px; margin: 24px 0 4px; }
     p, ul, ol { margin: 8px 0; }
     ul, ol { padding-left: 20px; }
-    code { font-size: 14px; overflow-wrap: anywhere; }
+    code { font-family: Consolas, Menlo, monospace; font-size: 14px; overflow-wrap: anywhere; }
     .meta { color: var(--muted); font-size: 14px; }
     nav { margin: 16px 0 0; font-size: 14px; }
     a { color: var(--link); }
@@ -51,7 +51,7 @@
     <ol>
       <li>앱의 설정에서 AI마다 "저장된 키 지우기"를 누릅니다. 이미 앱을 지웠다면 Windows 자격 증명 관리자나 macOS 키체인에서 이름에 ilgam이 들어간 항목을 지웁니다.</li>
       <li>Windows: 앱을 제거할 때 앱 데이터도 지우는 항목을 고릅니다. 이미 제거했다면 <code>%APPDATA%\com.formicslab.ilgam</code> 폴더와 <code>%LOCALAPPDATA%\com.formicslab.ilgam</code> 폴더를 지웁니다. Microsoft Store에서 받은 앱만 쓰던 PC에서는 앱을 제거하면 Windows가 데이터도 함께 지웁니다.</li>
-      <li>macOS: 앱을 휴지통으로 옮기고 <code>~/Library/Application Support/com.formicslab.ilgam</code> 폴더를 지웁니다. App Store에서 받은 앱은 <code>~/Library/Containers/com.formicslab.ilgam</code> 폴더입니다.</li>
+      <li>macOS: 앱을 휴지통으로 옮기고 <code>~/Library/Application Support/com.formicslab.ilgam</code> 폴더를 지웁니다. <code>~/Library/WebKit/com.formicslab.ilgam</code> 폴더와 <code>~/Library/Caches/com.formicslab.ilgam</code> 폴더가 있으면 함께 지웁니다. App Store에서 받은 앱은 <code>~/Library/Containers/com.formicslab.ilgam</code> 폴더 하나만 지우면 됩니다.</li>
     </ol>
 
     <h2>이 컴퓨터에서 받아쓰기와 Claude 앱으로 넘기기</h2>
@@ -117,7 +117,7 @@
     <ol>
       <li>In the app's Settings, press "Remove saved key" for each AI. If the app is already gone, delete the entries with ilgam in their name from Windows Credential Manager or the macOS Keychain.</li>
       <li>Windows: when you uninstall the app, choose the option that also deletes the application data. If you have already uninstalled it, delete the folders <code>%APPDATA%\com.formicslab.ilgam</code> and <code>%LOCALAPPDATA%\com.formicslab.ilgam</code>. On a PC that has only had the Microsoft Store version, Windows deletes the data when you uninstall the app.</li>
-      <li>macOS: move the app to the Trash and delete the folder <code>~/Library/Application Support/com.formicslab.ilgam</code>. For the App Store version the folder is <code>~/Library/Containers/com.formicslab.ilgam</code>.</li>
+      <li>macOS: move the app to the Trash and delete the folder <code>~/Library/Application Support/com.formicslab.ilgam</code>. Also delete <code>~/Library/WebKit/com.formicslab.ilgam</code> and <code>~/Library/Caches/com.formicslab.ilgam</code> if they exist. For the App Store version, delete only the folder <code>~/Library/Containers/com.formicslab.ilgam</code>.</li>
     </ol>
 
     <h2>On-device transcription and handing off to the Claude app</h2>
