@@ -633,6 +633,17 @@ fn mic_settings(c: &Connection) -> Result<Settings, String> {
     Ok(s)
 }
 
+/// 마이크 조각 하나를 받아쓸 때 쓰는 설정.
+/// local_only는 그 조각을 녹음할 때 이 컴퓨터에서 받아쓰고 있었는지다. 받아쓰기가 밀린 사이에 설정을 OpenAI나 Gemini로 바꿔도
+/// 그때 한 말은 밖으로 보내지 않는다.
+fn chunk_settings(c: &Connection, local_only: bool) -> Result<Settings, String> {
+    let mut s = mic_settings(c)?;
+    if local_only {
+        s.transcriber = "local".into();
+    }
+    Ok(s)
+}
+
 /// 마이크 받아쓰기에 쓸 엔진. 지금 받아쓸 수 없으면 사용자에게 보일 이유를 돌려준다.
 fn pick_engine(s: &Settings, models: &stt::ModelDirs) -> Result<SttEngine, String> {
     let model = usable_model(&s.local_model, |m| models.find(m).is_some());
@@ -675,7 +686,7 @@ async fn transcribe_local(state: &State<'_, AppState>, m: &'static stt::Model, w
 
 /// 마이크로 녹음한 짧은 조각(16kHz 모노 WAV, base64)을 글로 받아 적는다.
 #[tauri::command]
-async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<String, String> {
+async fn transcribe_chunk(state: State<'_, AppState>, wav: String, local_only: bool) -> Result<String, String> {
     use base64::Engine;
     let bad = || "녹음 조각이 올바르지 않습니다.".to_string();
     // 10초 조각은 약 320KB다. 넉넉히 잡아도 4MB를 넘으면 받지 않는다.
@@ -686,7 +697,7 @@ async fn transcribe_chunk(state: State<'_, AppState>, wav: String) -> Result<Str
     if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(bad());
     }
-    let s = mic_settings(&conn(&state))?;
+    let s = chunk_settings(&conn(&state), local_only)?;
     match pick_engine(&s, &state.models)? {
         SttEngine::Cloud(cfg) => {
             let http = state.http.clone();
@@ -1300,6 +1311,16 @@ mod tests {
         assert_eq!(chosen_transcriber(&c), Ok(Some("local".to_string())));
         db::set_setting(&c, "transcriber", "").unwrap();
         assert_eq!(chosen_transcriber(&c), Ok(None));
+    }
+
+    /// 이 컴퓨터에서 받아쓰던 조각은 처리하기 전에 설정이 OpenAI로 바뀌어도 이 컴퓨터에서 받아쓴다.
+    #[test]
+    fn speech_recorded_for_this_computer_stays_here_after_the_setting_changes() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        db::set_setting(&c, "transcriber", "openai").unwrap();
+        assert_eq!(chunk_settings(&c, false).unwrap().transcriber, "openai");
+        assert_eq!(chunk_settings(&c, true).unwrap().transcriber, "local");
     }
 
     /// 이 컴퓨터에서 받아쓸 말: 따로 고르면 그것을, 아니면 화면 언어를 쓴다.

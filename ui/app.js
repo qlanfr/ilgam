@@ -105,9 +105,11 @@ function dueInfo(t) {
 
 // ---------- 데이터 ----------
 async function loadAll() {
-  [state.projects, state.tasks, state.docs, state.settings, state.notes, state.models] = await Promise.all([
+  let settings;
+  [state.projects, state.tasks, state.docs, settings, state.notes, state.models] = await Promise.all([
     call('list_projects'), call('list_tasks'), call('list_docs'), call('get_settings'), call('list_notes'), call('local_models'),
   ]);
+  useSettings(settings);
   if (typeof state.project === 'number' && !state.projects.some((p) => p.id === state.project)) state.project = 'all';
 }
 async function refresh() { await loadAll(); render(); }
@@ -462,9 +464,15 @@ const CHUNK_MS = 10000;
 // starting: 마이크 권한을 기다리는 중, wrapping: 멈춘 뒤 남은 조각을 받아 적는 중, diarizing: 화자를 구분하는 중
 const rec = { on: false, starting: false, wrapping: false, diarizing: false, stream: null, recorder: null, timer: null, tick: null, started: 0,
   queue: Promise.resolve(), ctx: null, failed: false, full: null, fullParts: [], before: '', live: [], finishing: Promise.resolve(),
+  chunk: null, priv: false,
   speakers: localStorage.getItem('recSpeakers') !== '0' };
 /** 마이크 소리를 OpenAI나 Gemini로 보내는지. 어디서 받아쓸지는 백엔드가 정해 stt_engine으로 알려 준다(lib.rs의 decide). */
 const recCloud = () => state.settings.stt_engine === 'cloud';
+/** 새 설정을 쓴다. 녹음하는 동안 한 번이라도 밖으로 보내지 않는 설정이 되면, 다시 OpenAI나 Gemini로 바꿔도 그때 한 말은 보내지 않는다. */
+function useSettings(s) {
+  state.settings = s;
+  if ((rec.on || rec.wrapping) && !recCloud()) { rec.priv = true; if (rec.chunk) rec.chunk.local = true; }
+}
 /** 마이크 소리를 받을 AI의 이름. 고른 쪽에 키가 없으면 다른 쪽이 받는다(lib.rs의 pick_transcriber와 같은 순서). */
 function cloudName() {
   const s = state.settings, [first, second] = s.cloud_transcriber === 'gemini' ? ['gemini', 'openai'] : ['openai', 'gemini'];
@@ -508,11 +516,11 @@ async function toWav(blob) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-async function sendChunk(blob) {
+async function sendChunk(blob, chunk) {
   try {
     const wav = await toWav(blob);
     if (!wav) return;
-    appendTranscript(await invoke('transcribe_chunk', { wav }));
+    appendTranscript(await invoke('transcribe_chunk', { wav, localOnly: chunk.local }));
     rec.failed = false;
   } catch (e) {
     // 같은 오류가 조각마다 반복해서 뜨지 않게 처음 한 번만 알린다.
@@ -523,13 +531,15 @@ async function sendChunk(blob) {
 function startChunk() {
   const r = new MediaRecorder(rec.stream);
   const parts = [], from = Date.now();
+  // 받아쓰기가 밀리면 한참 뒤에 처리된다. 그사이 설정이 바뀌어도 녹음할 때의 약속을 지키도록 조각마다 적어 둔다.
+  const chunk = { local: !recCloud() };
   r.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
   r.onstop = () => {
     if (Date.now() - from < 300) return; // 누르자마자 멈춘 빈 녹음은 읽히지 않아 오류로 보인다. toWav도 0.3초 미만은 버린다.
-    const blob = new Blob(parts, { type: r.mimeType }); rec.queue = rec.queue.then(() => sendChunk(blob));
+    const blob = new Blob(parts, { type: r.mimeType }); rec.queue = rec.queue.then(() => sendChunk(blob, chunk));
   };
   r.start();
-  rec.recorder = r;
+  rec.recorder = r; rec.chunk = chunk;
 }
 /** 화자 구분에 쓸 전체 녹음을 parts에 모은다. 이 컴퓨터에서 받아쓸 때는 보낼 일이 없으므로 부르지 않는다. */
 function recordFull(stream, parts) {
@@ -556,7 +566,7 @@ async function startRec() {
   }));
   rec.ctx = rec.ctx || new AudioContext();
   rec.on = true; rec.failed = false; rec.started = Date.now();
-  rec.before = state.inbox.text; rec.live = []; rec.fullParts = [];
+  rec.before = state.inbox.text; rec.live = []; rec.fullParts = []; rec.priv = !recCloud();
   rec.full = recCloud() ? recordFull(rec.stream, rec.fullParts) : null;
   startChunk();
   rec.timer = setInterval(() => { const old = rec.recorder; startChunk(); old.stop(); }, CHUNK_MS);
@@ -581,8 +591,8 @@ async function finishRec() {
     drawRec();
     await rec.queue;
     rec.wrapping = false;
-    // 이 컴퓨터에서 받아쓰는 중이면(녹음하는 동안 설정을 바꾼 경우까지) 전체 녹음을 보내지 않는다.
-    if (recCloud() && rec.speakers && full && rec.live.length && seconds >= 5) await labelSpeakers(new Blob(fullParts, { type: full.mimeType }));
+    // 녹음하는 동안 한 번이라도 이 컴퓨터에서 받아썼으면 전체 녹음을 보내지 않는다.
+    if (!rec.priv && recCloud() && rec.speakers && full && rec.live.length && seconds >= 5) await labelSpeakers(new Blob(fullParts, { type: full.mimeType }));
   } finally { rec.wrapping = rec.diarizing = false; drawRec(); }
 }
 /** 전체 녹음을 한 번 더 받아써서, 방금 받아쓴 글을 화자가 구분된 글로 바꾼다. */
@@ -930,7 +940,7 @@ async function fetchModel(id) {
     // 반대로 AI로 보내는 쪽으로는 여기서 바꾸지 않는다. 그쪽은 사용자가 "설정 저장"을 눌러야만 바뀐다.
     const cur = state.settings;
     const local = !(cur.has_openai_key || cur.has_gemini_key) || dl.local || wantLocal();
-    state.settings = await call('save_settings', { keys: {}, settings: { ...cur, lang: I18N.lang, local_model: id, transcriber: local ? 'local' : cur.transcriber } });
+    useSettings(await call('save_settings', { keys: {}, settings: { ...cur, lang: I18N.lang, local_model: id, transcriber: local ? 'local' : cur.transcriber } }));
     syncForm(id, local && cur.transcriber !== 'local');
     toast(tr('받아쓰기 모델을 받았습니다.'));
     ok = true;
@@ -976,7 +986,7 @@ function viewSettings() {
         : m.ready ? h('div', { class: 'row' },
           h('span', { class: 'tag', style: 'background:var(--ok-soft);color:var(--ok)' }, tr('받아 둠')),
           confirmButton(tr('모델 지우기'), tr('정말 지우기'), async () => {
-            await call('delete_model', { id }); state.models = await call('local_models'); state.settings = await call('get_settings'); drawModel(); }))
+            await call('delete_model', { id }); state.models = await call('local_models'); useSettings(await call('get_settings')); drawModel(); }))
         : h('div', { class: 'row' },
           h('span', { class: 'tag' }, tr('아직 받지 않음')),
           !s.stt_local_reason && h('button', { class: 'btn', type: 'button', onclick: () => fetchModel(id) }, tr('모델 받기'))));
@@ -990,7 +1000,7 @@ function viewSettings() {
     h('div', { class: 'grid2' }, field(tr('API 키'), f[`${p}_key`]), field(tr('모델 이름'), f[`${p}_model`])),
     extra,
     s[`has_${p}_key`] && h('div', {}, confirmButton(tr('저장된 키 지우기'), tr('정말 지우기'), async () => {
-      state.settings = await call('save_settings', { settings: { ...state.settings, lang: I18N.lang }, keys: { [p]: '' } }); toast(tr('{p} 키를 지웠습니다.', { p: PROVIDER[p] })); render(); })));
+      useSettings(await call('save_settings', { settings: { ...state.settings, lang: I18N.lang }, keys: { [p]: '' } })); toast(tr('{p} 키를 지웠습니다.', { p: PROVIDER[p] })); render(); })));
   const form = h('form', { class: 'stack' },
     h('div', { class: 'panel' },
       h('div', { class: 'grid2' }, field(tr('언어 (Language)'), f.lang), h('span')),
@@ -1018,9 +1028,9 @@ function viewSettings() {
     for (const p of Object.keys(PROVIDER)) { const v = f[`${p}_key`].value.trim(); if (v) keys[p] = v; }
     try {
       if (state.dl) state.dl.local = formLocal(); // 모델을 받는 중이면, 다 받은 뒤에도 지금 저장하는 선택을 따른다
-      state.settings = await call('save_settings', { keys, settings: { ...state.settings, lang: f.lang.value,
+      useSettings(await call('save_settings', { keys, settings: { ...state.settings, lang: f.lang.value,
         provider: f.provider.value, transcriber: f.transcriber.value, local_model: f.local_model.value, local_lang: f.local_lang.value, claude_model: f.claude_model.value,
-        openai_model: f.openai_model.value, openai_transcribe_model: f.openai_transcribe_model.value, openai_diarize_model: f.openai_diarize_model.value.trim(), gemini_model: f.gemini_model.value } });
+        openai_model: f.openai_model.value, openai_transcribe_model: f.openai_transcribe_model.value, openai_diarize_model: f.openai_diarize_model.value.trim(), gemini_model: f.gemini_model.value } }));
       if (f.lang.value !== I18N.lang) { I18N.setLang(f.lang.value); I18N.applyStatic(); }
       toast(tr('설정을 저장했습니다.')); render();
     } catch { saveBtn.disabled = false; }
