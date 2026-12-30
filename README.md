@@ -25,10 +25,10 @@ Supported files: `txt` `md` `csv` `docx` `pptx` `xlsx`, `png` `jpg` `webp` `gif`
 
 Download the installer for your system from [Releases](https://github.com/qlanfr/ilgam/releases).
 
-The builds are not code-signed, so the first launch shows a warning:
+The builds are not signed with a developer certificate, so the first launch shows a warning:
 
 - **Windows**: SmartScreen says the app is unrecognized. Choose **More info → Run anyway**.
-- **macOS**: right-click the app and choose **Open**. If it is still blocked, go to System Settings → Privacy & Security and choose **Open Anyway**.
+- **macOS**: move the app to Applications and open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Ilgam.app` once in Terminal.
 
 ## Set up
 
@@ -60,7 +60,7 @@ You can go from dictation to tasks with no API key.
 
 This path does not label speakers and cannot read files (images, PDFs, audio files). Those need an API key.
 
-Dictation on your computer needs a CPU with AVX2 and, on a Mac, macOS 13.3 or later. If yours does not qualify, the app tells you, and you can dictate with an OpenAI or Gemini key instead.
+Dictation on your computer needs a CPU with AVX2 on Windows PCs and Intel Macs, and macOS 13.3 or later on Macs. If yours does not qualify, the app tells you, and you can dictate with an OpenAI or Gemini key instead.
 
 ## Limits
 

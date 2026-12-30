@@ -25,10 +25,10 @@ English: [README.md](README.md)
 
 [Releases](https://github.com/qlanfr/ilgam/releases)에서 내 운영체제용 설치 파일을 받습니다.
 
-코드 서명을 하지 않은 빌드라 처음 실행할 때 경고가 뜹니다.
+개발자 인증서로 서명하지 않은 빌드라 처음 실행할 때 경고가 뜹니다.
 
 - **Windows**: SmartScreen 경고에서 **추가 정보 → 실행**을 누릅니다.
-- **macOS**: 앱을 우클릭해 **열기**를 누릅니다. 그래도 막히면 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누릅니다.
+- **macOS**: 앱을 응용 프로그램 폴더로 옮겨 한 번 연 뒤, 시스템 설정 → 개인정보 보호 및 보안에서 **그래도 열기**를 누릅니다. "손상되었다"는 경고가 뜨면 터미널에서 `xattr -dr com.apple.quarantine /Applications/Ilgam.app`을 한 번 실행합니다.
 
 ## 처음 설정
 
@@ -60,7 +60,7 @@ API 키가 없어도 받아쓰기부터 정리까지 할 수 있습니다.
 
 이 방식에서는 화자 구분이 되지 않고, 파일(이미지·PDF·녹음 파일)은 읽지 못합니다. 그 기능은 API 키가 필요합니다.
 
-이 컴퓨터에서 받아쓰려면 AVX2를 지원하는 CPU가 필요하고, Mac은 macOS 13.3 이상이어야 합니다. 맞지 않으면 앱이 알려 주며, OpenAI나 Gemini 키로 받아쓸 수 있습니다.
+이 컴퓨터에서 받아쓰려면 Windows PC와 Intel Mac은 AVX2를 지원하는 CPU가 필요하고, Mac은 macOS 13.3 이상이어야 합니다. 맞지 않으면 앱이 알려 주며, OpenAI나 Gemini 키로 받아쓸 수 있습니다.
 
 ## 제한
 
@@ -75,7 +75,7 @@ API 키가 없어도 받아쓰기부터 정리까지 할 수 있습니다.
 
 가장 쉬운 방법은 앱의 **설정 → Claude 앱에 연결**에서 내 컴퓨터에 맞는 설정 내용을 복사하는 것입니다. 직접 하려면 이렇게 합니다.
 
-1. Claude에서 설정 → 개발자 → 설정 편집으로 `claude_desktop_config.json`을 엽니다.
+1. Claude에서 설정 → 개발자 → 구성 편집으로 `claude_desktop_config.json`을 엽니다.
 2. `mcpServers` 안에 `ilgam` 항목을 추가합니다. 경로는 내 컴퓨터의 일감 실행 파일 위치로 씁니다.
 
 macOS:
