@@ -445,7 +445,8 @@ function openProject(project) {
 const keyed = () => Object.keys(PROVIDER).filter((p) => (state.settings || {})[`has_${p}_key`]);
 /** 누른 단추('note': 넘기기, 'job': 요약하기). 녹음이 끝나기를 기다리는 동안 한 번 더 눌려 두 번 처리되지 않게 한다. */
 let pending = null;
-function setPending(v) { pending = v; syncInbox(); drawMic(); }
+let sends = 0; // 넘기기나 요약하기를 누른 횟수. 마이크가 늦게 켜지는 동안 다른 일을 시작해 이미 끝냈는지 알아본다
+function setPending(v) { pending = v; if (v) sends++; syncInbox(); drawMic(); }
 // AI 정리 화면에서 마이크 부분과 아래 단추만 고치는 함수. 화면을 그릴 때마다 viewInbox가 새로 정한다.
 let drawMic = () => {}, syncInbox = () => {};
 // 쓰던 글은 손을 멈출 때마다 저장해 둔다. 앱이 갑자기 꺼져도 다시 켜면 그대로 있다(init이 되살린다).
@@ -629,12 +630,13 @@ async function startRec() {
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast(tr('이 환경에서는 마이크 녹음을 쓸 수 없습니다.'), true);
   // 권한 창이 떠 있는 동안 한 번 더 누르면 마이크가 두 번 열려 하나가 켜진 채 남는다. 기다리는 동안은 다시 시작하지 않는다.
   rec.starting = true; drawRec();
+  const at = sends;
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch { return toast(tr('마이크를 쓸 수 없습니다. 마이크 연결과 권한을 확인해 주세요.'), true); }
   finally { rec.starting = false; drawRec(); }
   // 권한 창을 보는 사이 창을 닫아 숨겼거나 요약하기, 넘기기를 눌렀으면 켜지 않는다. 이미 다른 일로 넘어갔는데 마이크만 켜지게 된다.
-  if (hidden || pending || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
+  if (hidden || sends !== at || state.inbox.job || state.inbox.review || up.busy) { stream.getTracks().forEach((t) => t.stop()); return; }
   rec.stream = stream;
   // 마이크가 뽑히면(무선 이어폰이 끊기는 등) 거기까지 받아 적고 멈춘다. 직접 멈출 때는 이 이벤트가 오지 않는다.
   rec.stream.getAudioTracks().forEach((t) => t.addEventListener('ended', () => {

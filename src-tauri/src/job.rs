@@ -543,7 +543,8 @@ pub async fn run(
             provider: &r.ai.provider,
             file_count: total as i64,
             failed: &failed_json,
-            project_id: input.project_id,
+            // 정리하는 동안 프로젝트를 지웠으면 미분류로 둔다. 그대로 저장하려 하면 실패해 결과를 모두 잃는다.
+            project_id: input.project_id.filter(|id| db::project_exists(&conn, *id)),
         },
     )
     .map_err(|_| "분석 결과를 저장하지 못했습니다.".to_string())?;

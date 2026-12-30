@@ -130,6 +130,8 @@ Builds downloaded from Releases check GitHub for a newer version when the app st
 
 After an update, quit the Claude app completely and start it again so that it reconnects to the new version of Ilgam.
 
+On a Mac, the first start after an update may ask for your login password because Ilgam reads your saved API keys from the keychain. macOS treats each new version as a different app until the builds are signed with an Apple certificate. Choose **Always Allow**. If you deny it, the keys look as if they were missing until you allow it. macOS may also ask for microphone access again.
+
 ## Build from source
 
 You need [Rust](https://rustup.rs), Node.js, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
