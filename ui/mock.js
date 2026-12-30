@@ -45,11 +45,15 @@ if (!window.__TAURI__) (() => {
       [db.projects, db.tasks, db.docs] = JSON.parse(text);
     }
     window.addEventListener('load', () => setTimeout(() => {
+      if (shot === 'inbox') state.inbox.text = query.get('lang') === 'en'
+        ? "In today's meeting we set the launch for the second week of January.\nMina will send the final quote by three this afternoon.\nJun will book the venue by Friday.\nThe product page draft will be shared before the next meeting."
+        : '오늘 회의에서 런칭 일정을 1월 둘째 주로 정했습니다.\n견적서 최종본은 민지 님이 오늘 오후 세 시까지 보내기로 했습니다.\n행사 장소는 준호 님이 금요일까지 예약합니다.\n상세페이지 시안은 다음 회의 전에 공유하기로 했습니다.';
       if (shot === 'review') { state.inbox.review = buildReview(state.docs.find((x) => !x.accepted), []); state.view = 'inbox'; } else state.view = shot;
       render();
     }, 500));
   }
-  const MODELS = [{ id: 'small', size: 190085487, ready: false, bundled: false, downloading: false }, { id: 'turbo', size: 574041195, ready: false, bundled: false, downloading: false }];
+  // 스토어판에는 기본 모델이 들어 있다. 그래서 스토어 스크린샷에서는 받아 둔 상태로 보인다.
+  const MODELS = [{ id: 'small', size: 190085487, ready: !!shot, bundled: !!shot, downloading: false }, { id: 'turbo', size: 574041195, ready: false, bundled: false, downloading: false }];
   let notes = [];
   const api = {
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),
