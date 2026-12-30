@@ -409,17 +409,21 @@ pub fn finish_note(c: &Connection, id: i64) -> rusqlite::Result<usize> {
     c.execute("UPDATE notes SET done_at=?1 WHERE id=?2 AND done_at IS NULL", params![now(), id])
 }
 
-/// 넘긴 글의 본문 전체를 돌려준다. 그 id의 글이 없으면 None.
+/// AI 정리 입력 칸에 쓰던 글을 저장해 두는 설정 이름. 앱을 껐다 켜거나 갑자기 꺼져도 글이 남는다.
+pub const DRAFT: &str = "inbox_draft";
+
+/// 넘긴 글을 입력 칸으로 되가져온다. 입력 칸에 있던 글(draft) 뒤에 본문 전체를 붙인 글을 돌려준다. 그 id의 글이 없으면 None.
 /// 아직 기다리는 글이면 넘긴 것을 거두는 셈이라 목록에서 지우고, 정리가 끝난 글은 그대로 둔다.
-/// 읽기와 지우기를 한 트랜잭션으로 묶어, 본문을 돌려주지 못한 채 글만 지워지는 일이 없게 한다.
-pub fn take_note(c: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+/// 이어 붙인 글을 쓰던 글로 저장하는 것과 지우는 것을 한 트랜잭션으로 묶어, 그 사이 앱이 꺼져도 글이 어느 한쪽에는 남게 한다.
+pub fn take_note(c: &Connection, id: i64, draft: &str) -> rusqlite::Result<Option<String>> {
     let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
     let body: Option<String> = tx.query_row("SELECT body FROM notes WHERE id=?1", [id], |r| r.get(0)).optional()?;
-    if body.is_some() {
-        tx.execute("DELETE FROM notes WHERE id=?1 AND done_at IS NULL", [id])?;
-    }
+    let Some(body) = body else { return Ok(None) };
+    let text = if draft.trim().is_empty() { body } else { format!("{}\n\n{body}", draft.trim_end()) };
+    set_setting(&tx, DRAFT, &text)?;
+    tx.execute("DELETE FROM notes WHERE id=?1 AND done_at IS NULL", [id])?;
     tx.commit()?;
-    Ok(body)
+    Ok(Some(text))
 }
 
 pub fn delete_note(c: &Connection, id: i64) -> rusqlite::Result<usize> {
@@ -533,11 +537,16 @@ mod tests {
         let finished = insert_note(&c, "transcript", "끝난 글", "끝난 글의 원문", None).unwrap();
         let other = insert_note(&c, "chat", "남는 글", "남는 글의 원문", None).unwrap();
         finish_note(&c, finished).unwrap();
-        assert_eq!(take_note(&c, waiting).unwrap().as_deref(), Some(long.as_str()));
-        assert_eq!(take_note(&c, finished).unwrap().as_deref(), Some("끝난 글의 원문"));
-        // 기다리던 글은 없어졌고, 정리가 끝난 글은 몇 번을 꺼내도 남아 있다.
-        assert_eq!(take_note(&c, waiting).unwrap(), None);
-        assert_eq!(take_note(&c, finished).unwrap().as_deref(), Some("끝난 글의 원문"));
+        assert_eq!(take_note(&c, waiting, "").unwrap().as_deref(), Some(long.as_str()));
+        // 목록에서 빠진 글은 입력 칸에만 있으므로, 앱이 꺼져도 남도록 쓰던 글로 저장되어 있다.
+        assert_eq!(get_setting(&c, DRAFT).as_deref(), Some(long.as_str()));
+        // 입력 칸에 있던 글은 앞에 그대로 남는다.
+        assert_eq!(take_note(&c, finished, "쓰던 글\n").unwrap().as_deref(), Some("쓰던 글\n\n끝난 글의 원문"));
+        assert_eq!(get_setting(&c, DRAFT).as_deref(), Some("쓰던 글\n\n끝난 글의 원문"));
+        // 기다리던 글은 없어졌고, 정리가 끝난 글은 몇 번을 꺼내도 남아 있다. 없는 글을 꺼내도 쓰던 글은 그대로다.
+        assert_eq!(take_note(&c, waiting, "다른 글").unwrap(), None);
+        assert_eq!(get_setting(&c, DRAFT).as_deref(), Some("쓰던 글\n\n끝난 글의 원문"));
+        assert_eq!(take_note(&c, finished, " ").unwrap().as_deref(), Some("끝난 글의 원문"));
         let left: Vec<(i64, bool)> = list_notes(&c).unwrap().iter().map(|n| (n.id, n.done)).collect();
         assert_eq!(left, vec![(other, false), (finished, true)]);
         // 없는 글을 꺼내려 한 뒤에도 트랜잭션이 열린 채 남지 않는다.

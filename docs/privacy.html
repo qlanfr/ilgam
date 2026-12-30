@@ -14,7 +14,7 @@
     h3 { font-size: 16px; margin: 24px 0 4px; }
     p, ul, ol { margin: 8px 0; }
     ul, ol { padding-left: 20px; }
-    code { font-size: 14px; overflow-wrap: anywhere; }
+    code { font-family: Consolas, Menlo, monospace; font-size: 14px; overflow-wrap: anywhere; }
     .meta { color: var(--muted); font-size: 14px; }
     nav { margin: 16px 0 0; font-size: 14px; }
     a { color: var(--link); }
@@ -28,7 +28,7 @@
 <main>
   <section lang="ko" id="ko">
     <h1>Ilgam(일감) 개인정보 처리방침</h1>
-    <p class="meta">시행일: 2026년 12월 24일 · 운영: formicslab</p>
+    <p class="meta">시행일: 2026년 12월 30일 · 운영: formicslab</p>
     <nav><a href="#en">English</a></nav>
 
     <h2>요약</h2>
@@ -40,22 +40,23 @@
 
     <h2>내 컴퓨터에 저장되는 것</h2>
     <ul>
-      <li><strong>일감, 프로젝트, 정리 기록, Claude 앱으로 넘긴 글, 설정</strong>: 내 컴퓨터의 앱 데이터 폴더에 있는 데이터베이스 파일에 저장됩니다.</li>
+      <li><strong>일감, 프로젝트, 정리 기록, Claude 앱으로 넘긴 글, 설정</strong>: 내 컴퓨터의 앱 데이터 폴더에 있는 데이터베이스 파일에 저장됩니다. 화면 언어와 위젯에서 고른 프로젝트 같은 화면 설정은 앱의 화면 폴더에도 저장됩니다.</li>
+      <li><strong>AI 정리 입력 칸에 쓰던 글</strong>(붙여넣거나 받아쓴 글): 앱이 갑자기 꺼져도 잃지 않도록 같은 데이터베이스 파일에 저장해 둡니다. 칸을 비우거나, Claude 앱으로 넘기거나, 정리 결과를 닫으면 지워집니다.</li>
       <li><strong>AI API 키</strong>: 운영체제의 보안 저장소(Windows 자격 증명 관리자, macOS 키체인)에 저장됩니다.</li>
-      <li><strong>AI 정리에 넣은 원본 자료</strong>(붙여넣은 글, 파일, 녹음): 저장하지 않습니다. AI가 만든 요약과 일감 제안, 그리고 제안의 근거로 인용한 짧은 원문 구절만 정리 기록에 남습니다. 마이크 녹음은 받아쓰는 동안 잠시 임시 파일로 두었다가 바로 지웁니다.</li>
+      <li><strong>AI 정리에 넣은 파일과 녹음</strong>: 앱이 따로 복사해 두지 않습니다. 정리 기록에는 AI가 만든 요약과 일감 제안, 제안의 근거로 인용한 짧은 원문 구절, 읽지 못한 파일의 이름과 이유가 남습니다. 인용한 구절은 등록한 일감의 설명에도 들어갑니다. 마이크 녹음은 받아쓰는 동안 메모리에만 두고 파일로 저장하지 않습니다.</li>
     </ul>
 
     <h3>데이터를 모두 지우려면</h3>
     <p>앱을 지워도 저장된 키와 데이터 폴더는 남을 수 있습니다. 모두 지우려면 이렇게 합니다.</p>
     <ol>
       <li>앱의 설정에서 AI마다 "저장된 키 지우기"를 누릅니다. 이미 앱을 지웠다면 Windows 자격 증명 관리자나 macOS 키체인에서 이름에 ilgam이 들어간 항목을 지웁니다.</li>
-      <li>Windows: 앱을 제거할 때 앱 데이터도 지우는 항목을 고릅니다. 이미 제거했다면 <code>%APPDATA%\com.formicslab.ilgam</code> 폴더를 지웁니다.</li>
-      <li>macOS: 앱을 휴지통으로 옮기고 <code>~/Library/Application Support/com.formicslab.ilgam</code> 폴더를 지웁니다. App Store에서 받은 앱은 <code>~/Library/Containers/com.formicslab.ilgam</code> 폴더입니다.</li>
+      <li>Windows: 앱을 제거할 때 앱 데이터도 지우는 항목을 고릅니다. 이미 제거했다면 <code>%APPDATA%\com.formicslab.ilgam</code> 폴더와 <code>%LOCALAPPDATA%\com.formicslab.ilgam</code> 폴더를 지웁니다. Microsoft Store에서 받은 앱만 쓰던 PC에서는 앱을 제거하면 Windows가 데이터도 함께 지웁니다.</li>
+      <li>macOS: 앱을 휴지통으로 옮기고 <code>~/Library/Application Support/com.formicslab.ilgam</code> 폴더를 지웁니다. <code>~/Library/WebKit/com.formicslab.ilgam</code> 폴더와 <code>~/Library/Caches/com.formicslab.ilgam</code> 폴더가 있으면 함께 지웁니다. App Store에서 받은 앱은 <code>~/Library/Containers/com.formicslab.ilgam</code> 폴더 하나만 지우면 됩니다.</li>
     </ol>
 
     <h2>이 컴퓨터에서 받아쓰기와 Claude 앱으로 넘기기</h2>
     <ul>
-      <li><strong>이 컴퓨터에서 받아쓰기</strong>: 설정에서 "이 컴퓨터"를 고르거나 OpenAI·Gemini 키가 없으면 마이크 소리를 내 컴퓨터 안에서 글로 바꿉니다. 이때 소리는 어디로도 전송되지 않습니다. "이 컴퓨터"를 골랐는데 받아쓸 수 없는 상태이면(모델이 없거나 컴퓨터가 지원하지 않을 때) 다른 곳으로 보내지 않고 안 된다고 알립니다. AVX2를 지원하는 CPU가 필요하고, Mac은 macOS 13.3 이상이어야 합니다. 화자 구분은 되지 않습니다.</li>
+      <li><strong>이 컴퓨터에서 받아쓰기</strong>: 설정에서 "이 컴퓨터"를 고르거나 OpenAI·Gemini 키가 없으면 마이크 소리를 내 컴퓨터 안에서 글로 바꿉니다. 이때 소리는 어디로도 전송되지 않습니다. "이 컴퓨터"를 골랐는데 받아쓸 수 없는 상태이면(모델이 없거나 컴퓨터가 지원하지 않을 때) 다른 곳으로 보내지 않고 안 된다고 알립니다. Windows PC와 Intel Mac은 AVX2를 지원하는 CPU가 필요하고, Mac은 macOS 13.3 이상이어야 합니다. 화자 구분은 되지 않습니다.</li>
       <li><strong>받아쓰기 모델 내려받기</strong>: GitHub에서 받은 앱은 모델 파일을 처음 한 번 huggingface.co에서 내려받습니다. 앱 스토어에서 받은 앱에는 기본 모델이 들어 있습니다. 설정에서 고품질 모델을 고르면 어느 앱이든 huggingface.co에서 내려받습니다. 내려받을 때 그 사이트에 일반적인 접속 정보(IP 주소 등)가 전달됩니다.</li>
       <li><strong>Claude 앱으로 넘긴 글</strong>: "Claude 앱으로 넘기기"를 누르면 그 글이 내 컴퓨터의 데이터베이스에 보관됩니다. 연결해 둔 Claude 앱이 글을 읽고 정리하면 요약은 정리 기록에 저장되고, 원문은 "정리됨"으로 표시되어 남습니다. 원문은 앱에서 직접 지울 때까지 남습니다(아직 정리되지 않은 글을 입력 칸으로 되가져오면 그때 지워집니다). Claude 앱은 원문을 지울 수 없습니다. Claude 앱이 읽은 내용에는 Anthropic의 정책이 적용됩니다.</li>
     </ul>
@@ -71,7 +72,7 @@
     <p>전송된 자료를 각 회사가 어떻게 다루고 얼마나 보관하는지는 그 회사의 약관과 개인정보 처리방침을 따릅니다. 회의나 통화처럼 다른 사람의 말이 담긴 자료를 넣거나 녹음할 때에는 그 사람의 동의를 받는 것은 사용자의 책임입니다.</p>
 
     <h3>마이크</h3>
-    <p>마이크는 받아쓰기 버튼을 눌러 녹음하는 동안에만 켜집니다. 이 컴퓨터에서 받아쓸 때는 소리가 밖으로 나가지 않고, OpenAI나 Gemini로 받아쓸 때는 그 회사로 전송됩니다. 녹음한 소리는 앱에 따로 보관하지 않습니다.</p>
+    <p>마이크는 받아쓰기 버튼을 눌러 녹음하는 동안에만 켜집니다. 이 컴퓨터에서 받아쓸 때는 소리가 밖으로 나가지 않고, OpenAI나 Gemini로 받아쓸 때는 그 회사로 전송됩니다. 녹음한 소리는 앱이 보관하지 않습니다.</p>
 
     <h3>업데이트 확인</h3>
     <p>GitHub에서 내려받은 버전은 앱을 켤 때 GitHub에 새 버전이 있는지 확인합니다. 이때 GitHub는 일반적인 접속 정보(IP 주소 등)를 볼 수 있습니다. 스토어에서 받은 버전은 이 확인을 하지 않고 스토어가 업데이트합니다.</p>
@@ -93,7 +94,7 @@
 
   <section lang="en" id="en">
     <h1>Ilgam Privacy Policy</h1>
-    <p class="meta">Effective: December 24, 2026 · Operated by formicslab</p>
+    <p class="meta">Effective: December 30, 2026 · Operated by formicslab</p>
     <nav><a href="#ko">한국어</a></nav>
 
     <h2>Summary</h2>
@@ -105,22 +106,23 @@
 
     <h2>What is stored on your computer</h2>
     <ul>
-      <li><strong>Tasks, projects, summaries, notes handed off to the Claude app, and settings</strong>: stored in a database file in the app's data folder on your computer.</li>
+      <li><strong>Tasks, projects, summaries, notes handed off to the Claude app, and settings</strong>: stored in a database file in the app's data folder on your computer. Display settings, such as the language and the project picked in the widget, are also kept in the app's web view folder.</li>
+      <li><strong>Text in the AI summary input box</strong> (pasted or dictated): kept in the same database file so that it is not lost if the app closes unexpectedly. It is removed when you clear the box, hand the text off to the Claude app, or close the summary result.</li>
       <li><strong>AI API keys</strong>: stored in your operating system's secure storage (Windows Credential Manager, macOS Keychain).</li>
-      <li><strong>The original material you put into AI summary</strong> (pasted text, files, recordings): not stored. Only the summary and suggested tasks written by the AI are kept, along with the short quotes it cites as evidence for a task. Microphone recordings are held in a temporary file while they are transcribed and deleted right after.</li>
+      <li><strong>Files and recordings you put into AI summary</strong>: the app does not keep a copy. History keeps the summary and suggested tasks written by the AI, the short quotes it cites as evidence for a task, and the names of files it could not read with the reason. A quote is also copied into the description of a task you add. Microphone recordings are held in memory while they are transcribed and are not saved to a file.</li>
     </ul>
 
     <h3>How to remove everything</h3>
     <p>Saved keys and the data folder can remain after you remove the app. To remove everything:</p>
     <ol>
       <li>In the app's Settings, press "Remove saved key" for each AI. If the app is already gone, delete the entries with ilgam in their name from Windows Credential Manager or the macOS Keychain.</li>
-      <li>Windows: when you uninstall the app, choose the option that also deletes the application data. If you have already uninstalled it, delete the folder <code>%APPDATA%\com.formicslab.ilgam</code>.</li>
-      <li>macOS: move the app to the Trash and delete the folder <code>~/Library/Application Support/com.formicslab.ilgam</code>. For the App Store version the folder is <code>~/Library/Containers/com.formicslab.ilgam</code>.</li>
+      <li>Windows: when you uninstall the app, choose the option that also deletes the application data. If you have already uninstalled it, delete the folders <code>%APPDATA%\com.formicslab.ilgam</code> and <code>%LOCALAPPDATA%\com.formicslab.ilgam</code>. On a PC that has only had the Microsoft Store version, Windows deletes the data when you uninstall the app.</li>
+      <li>macOS: move the app to the Trash and delete the folder <code>~/Library/Application Support/com.formicslab.ilgam</code>. Also delete <code>~/Library/WebKit/com.formicslab.ilgam</code> and <code>~/Library/Caches/com.formicslab.ilgam</code> if they exist. For the App Store version, delete only the folder <code>~/Library/Containers/com.formicslab.ilgam</code>.</li>
     </ol>
 
     <h2>On-device transcription and handing off to the Claude app</h2>
     <ul>
-      <li><strong>On-device transcription</strong>: if you choose "This computer" in Settings, or have no OpenAI or Gemini key, microphone audio is turned into text on your computer. The audio is not sent anywhere. If you chose "This computer" and it cannot run (the model is missing or the computer does not support it), the app says so instead of sending the audio elsewhere. It needs a CPU with AVX2 and, on a Mac, macOS 13.3 or later. Speakers are not labeled.</li>
+      <li><strong>On-device transcription</strong>: if you choose "This computer" in Settings, or have no OpenAI or Gemini key, microphone audio is turned into text on your computer. The audio is not sent anywhere. If you chose "This computer" and it cannot run (the model is missing or the computer does not support it), the app says so instead of sending the audio elsewhere. Windows PCs and Intel Macs need a CPU with AVX2, and Macs need macOS 13.3 or later. Speakers are not labeled.</li>
       <li><strong>Downloading the transcription model</strong>: the app downloaded from GitHub fetches the model file once from huggingface.co. The app from an app store ships with the standard model. If you choose the high-quality model in Settings, either app downloads it from huggingface.co. That site receives ordinary connection information (such as your IP address) when you download from it.</li>
       <li><strong>Notes handed off to the Claude app</strong>: when you press "Hand off to Claude app", that text is kept in the database on your computer. When the Claude app you connected has read and summarized it, the summary is saved in History and the original text stays, marked as summarized. The original text stays until you delete it in the app (bringing a note that is not yet summarized back to the input box also removes it). The Claude app cannot delete it. What the Claude app reads is covered by Anthropic's policies.</li>
     </ul>

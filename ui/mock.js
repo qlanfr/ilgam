@@ -55,7 +55,10 @@ if (!window.__TAURI__) (() => {
   // 스토어판에는 기본 모델이 들어 있다. 그래서 스토어 스크린샷에서는 받아 둔 상태로 보인다.
   const MODELS = [{ id: 'small', size: 190085487, ready: !!shot, bundled: !!shot, downloading: false }, { id: 'turbo', size: 574041195, ready: false, bundled: false, downloading: false }];
   let notes = [];
+  const DRAFT = 'mock-draft'; // 새로 고쳐도 남도록 브라우저 저장소에 둔다
   const api = {
+    get_draft: () => (shot ? '' : sessionStorage.getItem(DRAFT) || ''),
+    save_draft: ({ text }) => { if (!shot) sessionStorage.setItem(DRAFT, text); },
     list_projects: () => db.projects.map((p) => ({ ...p, open_count: db.tasks.filter((t) => t.project_id === p.id && t.status !== 'done').length })),
     save_project: ({ id, name }) => { if (id) { db.projects.find((p) => p.id === id).name = name; return id; } db.projects.push({ id: ++seq, name }); return seq; },
     delete_project: ({ id }) => { db.projects = db.projects.filter((p) => p.id !== id); db.tasks.forEach((t) => { if (t.project_id === id) t.project_id = null; }); },
@@ -107,11 +110,13 @@ if (!window.__TAURI__) (() => {
     delete_model: ({ id }) => { MODELS.find((x) => x.id === id).ready = false; },
     save_note: ({ kind, text, project }) => { notes.unshift({ id: ++seq, kind, title: text.trim().split('\n')[0].slice(0, 60), chars: text.trim().length, preview: text.slice(0, 200), body: text.trim(), done: false, created_at: '2026-12-23 10:00:00', project_id: project }); return seq; },
     list_notes: () => [...notes.filter((n) => !n.done), ...notes.filter((n) => n.done)],
-    take_note: ({ id }) => {
+    take_note: ({ id, draft }) => {
       const n = notes.find((x) => x.id === id);
       if (!n) throw '넘긴 글을 찾지 못했습니다.';
       if (!n.done) notes = notes.filter((x) => x.id !== id);
-      return n.body;
+      const text = draft.trim() ? `${draft.trimEnd()}\n\n${n.body}` : n.body;
+      api.save_draft({ text });
+      return text;
     },
     delete_note: ({ id }) => { notes = notes.filter((n) => n.id !== id); },
     start_analysis: ({ input }) => {
