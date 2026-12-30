@@ -8,7 +8,7 @@ command -v cargo >/dev/null || { echo "Rust가 없습니다. https://rustup.rs �
 command -v npx >/dev/null || { echo "Node.js가 없습니다. https://nodejs.org 에서 설치해 주세요."; exit 1; }
 
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-# 인증서가 없어도 번들에 임시(ad-hoc) 서명을 한다. 서명이 아예 없으면 다른 맥에서 "손상되었다"는 경고로 막힌다.
+# 인증서가 없어도 번들 전체에 임시(ad-hoc) 서명을 한다. 이유는 scripts/check-mac-adhoc.sh에 적었다.
 npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg \
   --config '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'
 
